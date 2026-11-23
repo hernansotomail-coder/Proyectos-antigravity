@@ -7,7 +7,7 @@ import {
 import * as XLSX from 'xlsx';
 import { toast } from 'sonner';
 import { supabase } from '../lib/supabase';
-import { useFleetStore, isVehicleExternal } from '../store/fleetStore';
+import { useFleetStore, isVehicleExternal, isVehicleBaja } from '../store/fleetStore';
 import { useAuthStore, canUserEmitWashCert } from '../store/authStore';
 import { matchVehicleByCode, normalizeVehicleCode } from '../lib/vehicleMatcher';
 import {
@@ -345,7 +345,7 @@ export default function WashCertification() {
     });
 
     return (fleetList || [])
-      .filter((f) => !isVehicleExternal(f) && f.internal_number && String(f.internal_number).trim() !== '')
+      .filter((f) => !isVehicleExternal(f) && !isVehicleBaja(f) && f.internal_number && String(f.internal_number).trim() !== '')
       .map((truck) => {
         const normInt = normalizeVehicleCode(truck.internal_number);
         const normPlate = normalizeVehicleCode(truck.plate);
