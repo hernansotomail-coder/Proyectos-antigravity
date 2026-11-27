@@ -7,6 +7,7 @@ import {
   getOperacionName, 
   isFiveDigitRoute, 
   isAramarkFixedRoute, 
+  isRedespachoCopecRoute,
   resolveOperationByTransportistaAndOwner, 
   PETROLERAS_TRANSPORTISTAS 
 } from '../data/operacionesMaster';
@@ -1352,6 +1353,8 @@ export const usePlanningStore = create((set, get) => ({
         let resolvedOp = '';
         if (isAramarkFixedRoute(g.ruta)) {
           resolvedOp = 'Centralizado';
+        } else if (isRedespachoCopecRoute(g.ruta)) {
+          resolvedOp = 'REDESPACHO';
         } else if (
           ownersArray.includes('C31274') &&
           transArray.every(t => t === 'T313' || t === 'T604')

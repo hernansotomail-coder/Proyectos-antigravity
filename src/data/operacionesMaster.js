@@ -8371,6 +8371,186 @@ export const ROUTE_OPERATIONS_MAP = {
     "denominacion": "ARAMARK RUTA ENVÍOS 01",
     "operacion": "Centralizado",
     "transportista": "T503"
+  },
+  "2901": {
+    "ruta": "2901",
+    "denominacion": "REDESPACHO COPEC-AA 01",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2902": {
+    "ruta": "2902",
+    "denominacion": "REDESPACHO COPEC-AA 02",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2903": {
+    "ruta": "2903",
+    "denominacion": "REDESPACHO COPEC-AA 03",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2904": {
+    "ruta": "2904",
+    "denominacion": "REDESPACHO COPEC-AA 04",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2905": {
+    "ruta": "2905",
+    "denominacion": "REDESPACHO COPEC-AA 05",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2906": {
+    "ruta": "2906",
+    "denominacion": "REDESPACHO COPEC-AA 06",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2907": {
+    "ruta": "2907",
+    "denominacion": "REDESPACHO COPEC-AA 07",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2908": {
+    "ruta": "2908",
+    "denominacion": "REDESPACHO COPEC-AA 08",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2909": {
+    "ruta": "2909",
+    "denominacion": "REDESPACHO COPEC-AA 09",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2910": {
+    "ruta": "2910",
+    "denominacion": "REDESPACHO COPEC-AA 10",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2911": {
+    "ruta": "2911",
+    "denominacion": "REDESPACHO COPEC-AA 11",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2912": {
+    "ruta": "2912",
+    "denominacion": "REDESPACHO COPEC-AA 12",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2913": {
+    "ruta": "2913",
+    "denominacion": "REDESPACHO COPEC-AA 13",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2914": {
+    "ruta": "2914",
+    "denominacion": "REDESPACHO COPEC-AA 14",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2915": {
+    "ruta": "2915",
+    "denominacion": "REDESPACHO COPEC-AA 15",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2916": {
+    "ruta": "2916",
+    "denominacion": "REDESPACHO COPEC-AA 16",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2917": {
+    "ruta": "2917",
+    "denominacion": "REDESPACHO COPEC-AA 17",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2918": {
+    "ruta": "2918",
+    "denominacion": "REDESPACHO COPEC-AA 18",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2919": {
+    "ruta": "2919",
+    "denominacion": "REDESPACHO COPEC-AA 19",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2920": {
+    "ruta": "2920",
+    "denominacion": "REDESPACHO COPEC-AA 20",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2921": {
+    "ruta": "2921",
+    "denominacion": "REDESPACHO COPEC-AA 21",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2922": {
+    "ruta": "2922",
+    "denominacion": "REDESPACHO COPEC-AA 22",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2923": {
+    "ruta": "2923",
+    "denominacion": "REDESPACHO COPEC-AA 23",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2924": {
+    "ruta": "2924",
+    "denominacion": "REDESPACHO COPEC-AA 24",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2925": {
+    "ruta": "2925",
+    "denominacion": "REDESPACHO COPEC-AA 25",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2926": {
+    "ruta": "2926",
+    "denominacion": "REDESPACHO COPEC-AA 26",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2927": {
+    "ruta": "2927",
+    "denominacion": "REDESPACHO COPEC-AA 27",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2928": {
+    "ruta": "2928",
+    "denominacion": "REDESPACHO COPEC-AA 28",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2929": {
+    "ruta": "2929",
+    "denominacion": "REDESPACHO COPEC-AA 29",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
+  },
+  "2930": {
+    "ruta": "2930",
+    "denominacion": "REDESPACHO COPEC-AA 30",
+    "operacion": "REDESPACHO",
+    "transportista": "T300-T302"
   }
 };
 
@@ -8580,6 +8760,17 @@ export function isAramarkFixedRoute(ruta) {
   return ARAMARK_FIXED_ROUTES.has(clean) || ARAMARK_FIXED_ROUTES.has(base);
 }
 
+// Rutas 2901 a 2930 (REDESPACHO COPEC-AA 01..30) -> en Briefing aparecen como "REDESPACHO"
+export function isRedespachoCopecRoute(ruta) {
+  if (!ruta) return false;
+  const clean = String(ruta).trim().replace(/^0+/, '');
+  const base = clean.split(/[-_]/)[0];
+  const match = base.match(/^\d+/);
+  if (!match) return false;
+  const num = parseInt(match[0], 10);
+  return !isNaN(num) && num >= 2901 && num <= 2930;
+}
+
 // Resuelve la Operación oficial a partir de código de transportista, owner y ruta
 export function resolveOperationByTransportistaAndOwner({ transportista = '', owner = '', ruta = '', fallbackName = '', destino = '' }) {
   const cleanTransp = String(transportista || '').trim().toUpperCase();
@@ -8616,6 +8807,11 @@ export function resolveOperationByTransportistaAndOwner({ transportista = '', ow
       return 'Juan Valdez';
     }
     return 'Centralizado';
+  }
+
+  // 2b. Redespacho Copec-AA: rutas 2901 a 2930 -> REDESPACHO
+  if (isRedespachoCopecRoute(cleanRuta) || upperFallback.includes('REDESPACHO COPEC')) {
+    return 'REDESPACHO';
   }
 
   // 3. Petroleras: T300, T302, T312
@@ -8800,6 +8996,7 @@ export const ALL_OPERACIONES = [
   "Panstars",
   "Pedidos Ya",
   "PETROLERAS",
+  "REDESPACHO",
   "Sbarro",
   "SODEXO",
   "SPID",
@@ -8837,6 +9034,11 @@ export function canonicalizeOperation(name) {
   // Sbarro Copec (T311) es Sbarro (separado de Petroleras T300, T302, T312)
   if (upper.includes('SBARRO')) {
     return 'Sbarro';
+  }
+
+  // Redespacho Copec-AA (rutas 2901 a 2930)
+  if (upper.includes('REDESPACHO COPEC') || upper === 'REDESPACHO') {
+    return 'REDESPACHO';
   }
 
   // Petroleras: considera T300 (Flota Aire - Petroleras), T302 (Franquicias Copec - Exclusivo) y T312 (Enex Unitario)
@@ -8964,6 +9166,16 @@ export function findOperationForRoute(routeCode) {
     };
   }
 
+  // Rutas 2901 a 2930 -> REDESPACHO COPEC-AA 01..30 (T300-T302)
+  if (!isNaN(num) && num >= 2901 && num <= 2930) {
+    return {
+      ruta: String(num),
+      denominacion: `REDESPACHO COPEC-AA ${String(num - 2900).padStart(2, '0')}`,
+      operacion: 'REDESPACHO',
+      transportista: 'T300-T302'
+    };
+  }
+
   const entry = ROUTE_OPERATIONS_MAP[key] || ROUTE_OPERATIONS_MAP[clean] || null;
   if (entry && entry.transportista === 'T311') {
     return {
@@ -8978,6 +9190,9 @@ export function findOperationForRoute(routeCode) {
 export function getOperacionName(routeCode, fallbackClient = '', transportista = '', owner = '') {
   if (isAramarkFixedRoute(routeCode)) {
     return 'Centralizado';
+  }
+  if (isRedespachoCopecRoute(routeCode)) {
+    return 'REDESPACHO';
   }
   const byTransp = resolveOperationByTransportistaAndOwner({
     transportista,
@@ -9037,6 +9252,12 @@ export function getAllOperationsForRoute(r) {
   // 1b. Rutas 3901 a 3910 siempre "Pedidos Ya"
   if (!isNaN(num) && num >= 3901 && num <= 3910) {
     ops.add('Pedidos Ya');
+    return Array.from(ops);
+  }
+
+  // 1c. Rutas 2901 a 2930 siempre "REDESPACHO"
+  if (isRedespachoCopecRoute(rawRuta)) {
+    ops.add('REDESPACHO');
     return Array.from(ops);
   }
 

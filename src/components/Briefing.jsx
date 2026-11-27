@@ -17,6 +17,7 @@ import {
   canonicalizeOperation,
   isFiveDigitRoute,
   isAramarkFixedRoute,
+  isRedespachoCopecRoute,
   resolveOperationByTransportistaAndOwner,
   PETROLERAS_TRANSPORTISTAS,
   PETROLERAS_SUBCATEGORIES,
@@ -113,6 +114,16 @@ export const getBriefingOperation = (route) => {
   // 4. SPID explícito (debe evaluarse antes que T300 por defecto de ensureRowTransportista)
   if (rawClient.toUpperCase().includes('SPID') || rawRuta.toUpperCase().includes('SPID') || rawOp.toUpperCase().includes('SPID')) {
     return 'SPID';
+  }
+
+  // 4b. Redespacho Copec-AA (rutas 2901 a 2930) -> REDESPACHO en Briefing
+  if (
+    isRedespachoCopecRoute(rawRuta) ||
+    [rawRuta, rawClient, rawDenom, rawOp].some(val =>
+      String(val || '').trim().toUpperCase().includes('REDESPACHO COPEC')
+    )
+  ) {
+    return 'REDESPACHO';
   }
 
   // 5. Petroleras: considera T300, T302 y T312
@@ -219,6 +230,16 @@ export const classifyParadaForBriefing = (parada, parentRoute = {}) => {
     return { operacion: 'Streat Burguer', subCatCode: null };
   }
 
+  // 1d. Redespacho Copec-AA (rutas 2901 a 2930) -> REDESPACHO en Briefing
+  const parentDenom = String(parentRoute?.denominacion || parentRoute?.nombreRuta || '').toUpperCase();
+  if (
+    isRedespachoCopecRoute(rawRuta) ||
+    parentClient.includes('REDESPACHO COPEC') ||
+    parentDenom.includes('REDESPACHO COPEC')
+  ) {
+    return { operacion: 'REDESPACHO', subCatCode: null };
+  }
+
   // 2. Juan Valdez: Owner C31274 (reparto T313 o centralizado T604) o T313 directo
   if (pOwner === 'C31274' && (pTransp === 'T313' || pTransp === 'T604' || !pTransp)) {
     return { operacion: 'Juan Valdez', subCatCode: null };
@@ -278,6 +299,7 @@ export const normalizeClientForBriefing = (rawName) => {
   const upper = String(rawName).toUpperCase().trim();
   if (upper === '8360' || upper === '1962' || upper.includes('ARAMARK') || upper.includes('CENTRALIZADO') || upper.includes('MEGAFRIO')) return 'Centralizado';
   if (upper.includes('SBARRO')) return 'Sbarro';
+  if (upper.includes('REDESPACHO COPEC') || upper === 'REDESPACHO') return 'REDESPACHO';
   if (upper.startsWith('RUTA FAST FOOD') || upper.startsWith('FAST FOOD') || upper.includes('FAST FOOD') || upper.includes('PETROLER') || upper.includes('ENEX') || upper.includes('FRANQUICIA COPEC') || upper.includes('COPEC')) return 'PETROLERAS';
   if (upper.startsWith('ESPECIALES CARLS') || upper.startsWith('ESPECIAL CARLS') || upper.includes('ESPECIALES CARLS')) return 'Carls Jr';
   if (upper.startsWith('SBW') || upper.includes('SBW REDESPACHO') || upper.startsWith('SUBWAY')) return 'Subway';
