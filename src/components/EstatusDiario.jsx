@@ -20,8 +20,37 @@ import { uploadSingleDayToDrive } from '../lib/googleDriveArchive';
 // Hojas oficiales a procesar
 export const HOJAS_OBJETIVO = [
   'Oxxo', 'Subway', 'Cantabria', 'Newrest', 'Juan Valdez',
-  'Keyfoods', 'El Golfo', 'Petrolera', 'Carls jr', 'Streat Burguer', 'Sbarro'
+  'Keyfoods', 'El Golfo', 'Petrolera', 'Carls jr', 'Streat Burguer', 'Sbarro',
+  'MULTIRUTEO'
 ];
+
+const CUENTAS_CANONICAS = {
+  oxxo: 'Oxxo',
+  subway: 'Subway',
+  cantabria: 'Cantabria',
+  newrest: 'Newrest',
+  'juan valdez': 'Juan Valdez',
+  keyfoods: 'Keyfoods',
+  'key foods': 'Keyfoods',
+  'el golfo': 'El Golfo',
+  petrolera: 'Petrolera',
+  petroleras: 'Petrolera',
+  'carls jr': 'Carls jr',
+  "carl's jr": 'Carls jr',
+  carls: 'Carls jr',
+  'streat burguer': 'Streat Burguer',
+  'streat burger': 'Streat Burguer',
+  sbarro: 'Sbarro',
+  multiruteo: 'MULTIRUTEO'
+};
+
+export function normalizarCuenta(rawCuenta, fallbackSheet = 'MULTIRUTEO') {
+  const clean = String(rawCuenta ?? '').trim();
+  if (!clean) return fallbackSheet;
+  const lower = clean.toLowerCase();
+  if (lower === 'nan' || lower === 'none' || lower === 'null') return fallbackSheet;
+  return CUENTAS_CANONICAS[lower] || clean;
+}
 
 // Matriz de estados prioritarios / base
 export const COLUMNAS_ESTADO_BASE = ['2DA VUELTA', 'CDC', 'EN RUTA', 'EN EL PUNTO', 'ENTREGADO'];
@@ -843,20 +872,31 @@ export default function EstatusDiario() {
         // Fila de encabezados normalizada a minúsculas
         const headers = raw[0].map(h => String(h || '').trim().toLowerCase());
         
-        // Mapeo flexible de columnas clave
-        const findColIdx = (aliases) => headers.findIndex(h => aliases.includes(h));
+        // Mapeo flexible de columnas clave (en orden de prioridad del alias)
+        const findColIdx = (aliases, excludeIdx = -1) => {
+          for (const alias of aliases) {
+            const idx = headers.findIndex((h, i) => i !== excludeIdx && h === alias);
+            if (idx !== -1) return idx;
+          }
+          return -1;
+        };
         
         const rutaIdx = findColIdx(['ruta', 'id ruta', 'n_ruta', 'n° ruta']);
         const fechaIdx = findColIdx(['fecha', 'fec', 'date']);
         const estadoIdx = findColIdx(['estado', 'status', 'estatus']);
-        const destinoIdx = findColIdx(['destino', 'cliente', 'local', 'nombre punto']);
+        const destinoIdx = findColIdx(['destino', 'local', 'nombre punto', 'cliente']);
+        const esMultiruteo = targetName.toLowerCase() === 'multiruteo';
+        const cuentaIdx = esMultiruteo
+          ? findColIdx(['cuenta', 'operacion', 'operación', 'subcuenta', 'cliente', 'marca'], destinoIdx)
+          : -1;
 
         if (rutaIdx === -1 || fechaIdx === -1 || estadoIdx === -1) {
           return;
         }
 
-        // Lógica forward-fill (ffill) para la columna 'Ruta'
+        // Lógica forward-fill (ffill) para la columna 'Ruta' (y 'Cuenta' en MULTIRUTEO si aplica)
         let lastRuta = '';
+        let lastCuenta = '';
 
         for (let i = 1; i < raw.length; i++) {
           const row = raw[i];
@@ -867,6 +907,19 @@ export default function EstatusDiario() {
             lastRuta = currentRuta;
           }
           const rutaFinal = lastRuta;
+
+          // Cuenta por fila (en MULTIRUTEO usa la columna cuenta/cliente/operación si existe)
+          if (cuentaIdx !== -1) {
+            const rawCta = String(row[cuentaIdx] || '').trim();
+            if (rawCta !== '') {
+              lastCuenta = rawCta;
+            } else if (currentRuta !== '') {
+              lastCuenta = '';
+            }
+          }
+          const cuentaFinal = esMultiruteo
+            ? normalizarCuenta(lastCuenta, targetName)
+            : targetName;
 
           // Fecha: normalización con lógica dayfirst=True
           const fechaVal = row[fechaIdx];
@@ -887,16 +940,21 @@ export default function EstatusDiario() {
           // Destino para reglas de Petrolera
           const destino = destinoIdx !== -1 ? String(row[destinoIdx] || '').trim() : '';
 
-          // Clasificaciones especiales para Petrolera
+          // Clasificaciones especiales para Petrolera (aplica también si viene dentro de MULTIRUTEO)
+          const cuentaLower = cuentaFinal.toLowerCase();
+          const esPetrolera =
+            cuentaLower === 'petrolera' ||
+            cuentaLower === 'petroleras' ||
+            (esMultiruteo && cuentaLower === 'multiruteo' && clasificarClientePetrolera(destino) !== 'OTROS');
           let clientePetrolera = 'OTROS';
           let formatoCopec = null;
-          if (targetName.toLowerCase() === 'petrolera') {
+          if (esPetrolera) {
             clientePetrolera = clasificarClientePetrolera(destino);
             formatoCopec = clasificarFormatoCopec(destino);
           }
 
           allRows.push({
-            Cuenta: targetName,
+            Cuenta: cuentaFinal,
             Ruta: rutaFinal,
             FechaIso: rowIso,
             Estado: estado,
@@ -977,13 +1035,13 @@ export default function EstatusDiario() {
 
       // 2. Reporte 2 (Clientes Petroleras): Filtrar Petrolera excluyendo 'OTROS'. Filas por 'Clientes_Petroleras' + 'Avance'
       const rowsPetrolera = allRows.filter(
-        r => r.Cuenta.toLowerCase() === 'petrolera' && r.Clientes_Petroleras !== 'OTROS'
+        r => r.Clientes_Petroleras !== 'OTROS'
       );
       const rep2 = buildPivotTable(rowsPetrolera, 'Clientes_Petroleras', true);
 
       // 3. Reporte 3 (Formatos Copec): Filtrar registros Petrolera con formato no nulo + 'Avance'
       const rowsCopec = allRows.filter(
-        r => r.Cuenta.toLowerCase() === 'petrolera' && r.Formato_Copec !== null
+        r => r.Formato_Copec !== null
       );
       const rep3 = buildPivotTable(rowsCopec, 'Formato_Copec', true);
 
@@ -2500,7 +2558,7 @@ export default function EstatusDiario() {
                       <p className="text-xs text-slate-500 mt-1">
                         {file 
                           ? `${(file.size / 1024 / 1024).toFixed(2)} MB • ${availableSheets.length} hojas operativas detectadas` 
-                          : 'Soporta archivos de consolidación con pestañas Oxxo, Subway, Cantabria, Petrolera, etc.'}
+                          : 'Soporta archivos de consolidación con pestañas Oxxo, Subway, Cantabria, Petrolera, MULTIRUTEO, etc.'}
                       </p>
                     </div>
                   </div>
