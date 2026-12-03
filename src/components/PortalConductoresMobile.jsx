@@ -2,7 +2,15 @@ import React, { useState, useMemo } from 'react';
 import { Calendar, LogOut, RefreshCw, Truck, User, AlertCircle } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
-const CACHE_PREFIX = 'kl_portal_mobile_v2_';
+const CACHE_PREFIX = 'kl_portal_mobile_v3_';
+
+const ESTADOS_JUSTIFICADOS_SIN_RUTAS = new Set([
+  'licencia',
+  'licencia medica',
+  'vacaciones',
+  'permiso con goce',
+  'permiso sin goce'
+]);
 
 function normalizarRut(raw) {
   return String(raw || '').replace(/[^0-9kK]/g, '').toUpperCase();
@@ -140,12 +148,18 @@ function getPeriodoActual() {
   const effectiveEnd = todayDate < endDate ? todayDate : endDate;
 
   const datesDmy = [];
+  const datesInfo = [];
   const cursor = new Date(startDate.getTime());
   while (cursor <= effectiveEnd) {
-    datesDmy.push(toDmy(cursor));
+    const dmy = toDmy(cursor);
+    const iso = toIso(cursor);
+    const isSunday = cursor.getUTCDay() === 0;
+    datesDmy.push(dmy);
+    datesInfo.push({ dmy, iso, isSunday });
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
 
+  const diasSinDomingos = datesInfo.filter(d => !d.isSunday).length;
   const label = `21 ${MESES_CORTOS[startMonth - 1]} – 20 ${MESES_CORTOS[endMonth - 1]}`;
   return {
     key: `${toIso(startDate)}_${toIso(endDate)}`,
@@ -154,7 +168,9 @@ function getPeriodoActual() {
     endIso: toIso(endDate),
     todayIso: toIso(effectiveEnd),
     datesDmy,
-    diasTranscurridos: datesDmy.length
+    datesInfo,
+    diasTranscurridos: datesDmy.length,
+    diasSinDomingos
   };
 }
 
@@ -272,6 +288,7 @@ export default function PortalConductoresMobile() {
   const [worker, setWorker] = useState(null);
   const [routes, setRoutes] = useState([]);
   const [ausentismoDias, setAusentismoDias] = useState(0);
+  const [justifiedDatesIso, setJustifiedDatesIso] = useState([]);
   const [selectedDateIso, setSelectedDateIso] = useState('');
 
   const fetchPortalData = async (rutRaw, forceRefresh = false) => {
@@ -293,6 +310,7 @@ export default function PortalConductoresMobile() {
             setWorker(parsed.worker);
             setRoutes(parsed.routes);
             setAusentismoDias(parsed.ausentismoDias || 0);
+            setJustifiedDatesIso(Array.isArray(parsed.justifiedDatesIso) ? parsed.justifiedDatesIso : []);
             return;
           }
         }
@@ -328,17 +346,26 @@ export default function PortalConductoresMobile() {
         return;
       }
 
-      // 2. Contar días "Ausente" en attendance para el periodo actual
+      // 2. Consultar asistencia del periodo en attendance (Ausente + Licencia médica, Vacaciones, Permisos)
       const { data: attRows, error: attErr } = await supabase
         .from('attendance')
-        .select('date')
+        .select('date, service_type')
         .eq('staff_id', matchedStaff.id)
-        .eq('service_type', 'Ausente')
         .gte('date', periodo.startIso)
         .lte('date', periodo.todayIso);
 
       if (attErr) throw attErr;
-      const absCount = Array.isArray(attRows) ? attRows.length : 0;
+      let absCount = 0;
+      const justDates = [];
+      (attRows || []).forEach(row => {
+        const stNorm = normalizarTexto(row?.service_type);
+        if (stNorm === 'ausente') {
+          absCount += 1;
+        }
+        if (ESTADOS_JUSTIFICADOS_SIN_RUTAS.has(stNorm) && row?.date) {
+          justDates.push(String(row.date).slice(0, 10));
+        }
+      });
 
       // 3. Consultar rutas del periodo actual (preferir RPC filtrada en servidor; fallback acotado al periodo)
       let workerRoutes = [];
@@ -386,12 +413,14 @@ export default function PortalConductoresMobile() {
       setWorker(workerProfile);
       setRoutes(workerRoutes);
       setAusentismoDias(absCount);
+      setJustifiedDatesIso(justDates);
 
       try {
         sessionStorage.setItem(cacheKey, JSON.stringify({
           worker: workerProfile,
           routes: workerRoutes,
-          ausentismoDias: absCount
+          ausentismoDias: absCount,
+          justifiedDatesIso: justDates
         }));
       } catch (e) {}
     } catch (err) {
@@ -411,15 +440,19 @@ export default function PortalConductoresMobile() {
     setWorker(null);
     setRoutes([]);
     setAusentismoDias(0);
+    setJustifiedDatesIso([]);
     setSelectedDateIso('');
     setErrorMsg('');
   };
 
   const totalViajes = useMemo(() => calcularViajes(routes), [routes]);
   const diasSinRutas = useMemo(() => {
-    const diasConViajes = new Set(routes.map(r => r.fecha)).size;
-    return Math.max(0, periodo.diasTranscurridos - diasConViajes);
-  }, [routes, periodo.diasTranscurridos]);
+    const diasConViajes = new Set(routes.map(r => r.fecha));
+    const justSet = new Set(justifiedDatesIso);
+    return periodo.datesInfo.filter(
+      d => !d.isSunday && !justSet.has(d.iso) && !diasConViajes.has(d.dmy)
+    ).length;
+  }, [routes, justifiedDatesIso, periodo.datesInfo]);
 
   const filteredRoutes = useMemo(() => {
     if (!selectedDateIso) return routes;
@@ -578,7 +611,7 @@ export default function PortalConductoresMobile() {
             <div className="p-2 rounded-xl bg-slate-50 border border-slate-200 text-center">
               <div className="text-base font-bold text-slate-600">{diasSinRutas}</div>
               <div className="text-[11px] font-semibold text-slate-700">Sin rutas</div>
-              <div className="text-[10px] text-slate-500">De {periodo.diasTranscurridos} días</div>
+              <div className="text-[10px] text-slate-500">De {periodo.diasSinDomingos} días</div>
             </div>
           </div>
         </div>
