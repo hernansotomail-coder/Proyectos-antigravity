@@ -24,6 +24,7 @@ const Briefing = lazy(() => import('./components/Briefing'));
 const ChangeHistory = lazy(() => import('./components/ChangeHistory'));
 const ManualDeUso = lazy(() => import('./components/ManualDeUso'));
 const EstatusDiario = lazy(() => import('./components/EstatusDiario'));
+const PortalConductoresMobile = lazy(() => import('./components/PortalConductoresMobile'));
 
 import { usePlanningStore } from './store/planningStore';
 import { useFleetStore } from './store/fleetStore';
@@ -41,6 +42,11 @@ function App() {
   const { initPlanningFromDb } = usePlanningStore();
 
   useEffect(() => {
+    // Aislar completamente el portal mobile (/mis-rutas): no ejecutar cargas globales ni Realtime de escritorio
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/mis-rutas')) {
+      return;
+    }
+
     // 0. Liberación de memoria local (eliminar cachés antiguas no utilizadas)
     try {
       localStorage.removeItem('keylogistics_pago_dotacion');
@@ -164,6 +170,7 @@ function App() {
     <BrowserRouter>
       <Suspense fallback={<PageLoader />}>
         <Routes>
+          <Route path="/mis-rutas" element={<PortalConductoresMobile />} />
           <Route path="/" element={<Layout />}>
             <Route index element={<Dashboard />} />
             <Route path="assignment" element={<Login><AssignmentControl /></Login>} />
