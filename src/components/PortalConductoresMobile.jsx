@@ -10,10 +10,10 @@ function normalizarRut(raw) {
 
 function formatearRut(raw) {
   const clean = normalizarRut(raw);
-  if (clean.length < 2) return String(raw || '').trim();
+  if (clean.length < 2) return clean;
   const body = clean.slice(0, -1);
   const dv = clean.slice(-1);
-  return `${body.replace(/\B(?=(\d{3})+(?!\d))/g, '.')}-${dv}`;
+  return `${body}-${dv}`;
 }
 
 function generarVariantesRut(raw) {
@@ -196,7 +196,7 @@ export default function PortalConductoresMobile() {
   const fetchPortalData = async (rutRaw, forceRefresh = false) => {
     const rutClean = normalizarRut(rutRaw);
     if (rutClean.length < 7) {
-      setErrorMsg('Ingresa un RUT válido (ej. 17.456.789-2).');
+      setErrorMsg('Ingresa un RUT válido sin puntos y con guion (ej. 17456789-2).');
       return;
     }
 
@@ -370,23 +370,27 @@ export default function PortalConductoresMobile() {
             </div>
             <h1 className="text-xl font-bold text-slate-900">Portal de Rutas</h1>
             <p className="text-xs text-slate-500 leading-relaxed">
-              Ingresa con tu <strong>RUT</strong> registrado en Gestión Dotación para revisar tus rutas del periodo vigente ({periodo.label}).
+              Ingresa con tu <strong>RUT</strong> (sin puntos y con guion) registrado en Gestión Dotación para revisar tus rutas del periodo vigente ({periodo.label}).
             </p>
           </div>
 
           <form onSubmit={handleLoginSubmit} className="space-y-4">
             <div className="space-y-1.5">
               <label htmlFor="portal-rut-input" className="block text-xs font-semibold text-slate-700">
-                RUT
+                RUT (sin puntos y con guion)
               </label>
               <input
                 id="portal-rut-input"
                 type="text"
                 required
                 autoComplete="off"
-                placeholder="Ej: 17.456.789-2"
+                placeholder="Ej: 17456789-2"
                 value={rutInput}
-                onChange={(e) => setRutInput(e.target.value)}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  const clean = normalizarRut(raw);
+                  setRutInput(clean.length >= 2 ? formatearRut(clean) : clean);
+                }}
                 className="w-full px-3.5 py-2.5 text-sm font-mono rounded-xl bg-slate-50 border border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
