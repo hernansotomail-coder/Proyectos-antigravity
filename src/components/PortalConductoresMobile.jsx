@@ -1,5 +1,5 @@
 import React, { useState, useMemo } from 'react';
-import { Calendar, LogOut, RefreshCw, Truck, User, MapPin, AlertCircle } from 'lucide-react';
+import { Calendar, LogOut, RefreshCw, Truck, User, AlertCircle } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 const CACHE_PREFIX = 'kl_portal_mobile_v2_';
@@ -167,6 +167,67 @@ function calcularViajes(rutas) {
     uniqueTrips.add(`${r.fecha}__${v}`);
   });
   return uniqueTrips.size;
+}
+
+function limpiarCamionSinPatente(camion) {
+  const limpio = String(camion || '')
+    .replace(/\s*\([^)]*\)/g, '')
+    .trim();
+  return limpio || '—';
+}
+
+function consolidarPorVuelta(items) {
+  const groupsMap = new Map();
+
+  items.forEach(r => {
+    const rawVuelta = r.n_vuelta !== undefined && r.n_vuelta !== null ? String(r.n_vuelta).trim() : '';
+    const key = rawVuelta !== '' ? rawVuelta : '__SIN_VUELTA__';
+
+    if (!groupsMap.has(key)) {
+      groupsMap.set(key, {
+        n_vuelta: rawVuelta,
+        rutas: [],
+        conductores: new Set(),
+        auxiliares: new Set(),
+        camiones: new Set(),
+        clientes: new Set(),
+        totalLocales: 0,
+        totalM3: 0
+      });
+    }
+
+    const g = groupsMap.get(key);
+    if (r.ruta && r.ruta !== '—' && !g.rutas.includes(r.ruta)) {
+      g.rutas.push(r.ruta);
+    }
+    if (r.conductor && r.conductor !== '—') g.conductores.add(r.conductor);
+    if (r.auxiliar && r.auxiliar !== 'Sin Auxiliar') g.auxiliares.add(r.auxiliar);
+    const cam = limpiarCamionSinPatente(r.camion);
+    if (cam && cam !== '—') g.camiones.add(cam);
+    if (r.cliente && r.cliente !== '—') g.clientes.add(r.cliente);
+    g.totalLocales += Number(r.locales) || 0;
+    g.totalM3 += Number(r.m3) || 0;
+  });
+
+  // Ordenar por Vuelta 1, Vuelta 2, Vuelta 3... y sin vuelta al final
+  return Array.from(groupsMap.values())
+    .sort((a, b) => {
+      if (!a.n_vuelta && !b.n_vuelta) return 0;
+      if (!a.n_vuelta) return 1;
+      if (!b.n_vuelta) return -1;
+      const numA = parseInt(a.n_vuelta, 10);
+      const numB = parseInt(b.n_vuelta, 10);
+      if (!isNaN(numA) && !isNaN(numB)) return numA - numB;
+      return a.n_vuelta.localeCompare(b.n_vuelta);
+    })
+    .map(g => ({
+      ...g,
+      conductoresTexto: Array.from(g.conductores).join(' / ') || '—',
+      auxiliaresTexto: Array.from(g.auxiliares).join(' / ') || 'Sin Auxiliar',
+      camionesTexto: Array.from(g.camiones).join(' / ') || '—',
+      clientesTexto: Array.from(g.clientes).join(', ') || '—',
+      totalM3: Number(g.totalM3.toFixed(2))
+    }));
 }
 
 function mapearRutaLiviana(row, fecha) {
@@ -532,6 +593,7 @@ export default function PortalConductoresMobile() {
             </div>
           ) : (
             groupedByDate.map(([fecha, items]) => {
+              const vueltasConsolidadas = consolidarPorVuelta(items);
               const viajesDia = calcularViajes(items);
               const diaSemana = getDiaSemanaDmy(fecha);
               return (
@@ -543,56 +605,57 @@ export default function PortalConductoresMobile() {
                     </span>
                   </div>
 
-                  {items.map((r, idx) => (
+                  {vueltasConsolidadas.map((v, idx) => (
                     <div
-                      key={`${fecha}-${r.ruta}-${idx}`}
+                      key={`${fecha}-vuelta-${v.n_vuelta || idx}`}
                       className="rounded-2xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2.5"
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span className="px-2 py-0.5 rounded-lg bg-blue-600 text-white font-bold text-xs">
-                            Ruta {r.ruta}
-                          </span>
-                          {r.n_vuelta !== '' && (
-                            <span className="px-2 py-0.5 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-700">
-                              Vuelta {r.n_vuelta}
+                      {/* Cabecera: Vuelta + Rutas */}
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="px-2.5 py-0.5 rounded-lg bg-blue-600 text-white font-bold text-xs shrink-0">
+                          {v.n_vuelta ? `Vuelta ${v.n_vuelta}` : 'Sin vuelta'}
+                        </span>
+                        <div className="flex flex-wrap justify-end gap-1">
+                          {v.rutas.length > 0 ? v.rutas.map(ruta => (
+                            <span
+                              key={ruta}
+                              className="px-2 py-0.5 rounded-md bg-white border border-slate-200 text-xs font-bold text-slate-800"
+                            >
+                              Ruta {ruta}
                             </span>
-                          )}
-                        </div>
-                        <span className="text-xs font-bold text-slate-800 truncate">
-                          {r.cliente}
-                        </span>
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
-                        <div className="truncate flex items-center gap-1">
-                          <User size={11} className="text-slate-400 shrink-0" />
-                          <span className="text-slate-500">Cond:</span>
-                          <span className="font-semibold text-slate-800 truncate">{r.conductor}</span>
-                        </div>
-                        <div className="truncate">
-                          <span className="text-slate-500">Aux:</span>
-                          <span className="font-semibold text-slate-800"> {r.auxiliar}</span>
-                        </div>
-                        <div className="col-span-2 truncate flex items-center gap-1">
-                          <Truck size={11} className="text-emerald-600 shrink-0" />
-                          <span className="text-slate-500">Camión:</span>
-                          <span className="font-semibold text-slate-800">{r.camion}</span>
-                          {r.tipo_equipo && (
-                            <span className="text-slate-400">({r.tipo_equipo})</span>
+                          )) : (
+                            <span className="text-xs text-slate-400">Sin ruta</span>
                           )}
                         </div>
                       </div>
 
-                      <div className="pt-2 border-t border-slate-200 flex items-center justify-between gap-2 text-xs">
-                        <div className="flex items-center gap-3 font-mono text-slate-700">
-                          <span><strong>{r.locales}</strong> loc</span>
-                          <span><strong>{r.m3}</strong> m³</span>
+                      {/* Conductor, Auxiliar, Camión (sin patente) y Clientes */}
+                      <div className="space-y-1 text-xs">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <User size={12} className="text-slate-400 shrink-0" />
+                          <span className="text-slate-500 shrink-0">Conductor:</span>
+                          <span className="font-semibold text-slate-800 truncate">{v.conductoresTexto}</span>
                         </div>
-                        <span className="text-[11px] font-semibold text-blue-700 flex items-center gap-1 truncate max-w-[160px]" title={r.referencia}>
-                          <MapPin size={11} className="shrink-0" />
-                          <span className="truncate">{r.referencia}</span>
-                        </span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <User size={12} className="text-slate-300 shrink-0" />
+                          <span className="text-slate-500 shrink-0">Auxiliar:</span>
+                          <span className="font-semibold text-slate-800 truncate">{v.auxiliaresTexto}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <Truck size={12} className="text-emerald-600 shrink-0" />
+                          <span className="text-slate-500 shrink-0">Camión:</span>
+                          <span className="font-semibold text-slate-800 truncate">{v.camionesTexto}</span>
+                        </div>
+                        <div className="pt-0.5 min-w-0">
+                          <span className="text-slate-500">Clientes: </span>
+                          <span className="font-semibold text-slate-800">{v.clientesTexto}</span>
+                        </div>
+                      </div>
+
+                      {/* Totales de la vuelta */}
+                      <div className="pt-2 border-t border-slate-200 flex items-center justify-between text-xs font-mono text-slate-700">
+                        <span>Total locales: <strong>{v.totalLocales}</strong></span>
+                        <span>Total m³: <strong>{v.totalM3}</strong></span>
                       </div>
                     </div>
                   ))}
