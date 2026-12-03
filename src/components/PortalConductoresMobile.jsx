@@ -2,7 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Calendar, LogOut, RefreshCw, Truck, User, MapPin, AlertCircle } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
-const CACHE_PREFIX = 'kl_portal_mobile_v1_';
+const CACHE_PREFIX = 'kl_portal_mobile_v2_';
 
 function normalizarRut(raw) {
   return String(raw || '').replace(/[^0-9kK]/g, '').toUpperCase();
@@ -48,8 +48,19 @@ function coincideTrabajador(campoRuta, nombreTrabajador) {
   const raw = normalizarTexto(campoRuta);
   if (!target || !raw) return false;
   if (raw === target) return true;
-  // Soporta nombres compuestos separados por "/" o "+" si hubiese más de un asignado
   return raw.split(/[\/+,]/).some(part => part.trim() === target);
+}
+
+function coincideEnRuta(row, rutClean, nombreTrabajador) {
+  if (!row) return false;
+  if (rutClean) {
+    const rutsEnRuta = [row.conductor_rut, row.aux1_rut, row.aux2_rut]
+      .map(normalizarRut)
+      .filter(Boolean);
+    if (rutsEnRuta.includes(rutClean)) return true;
+  }
+  const camposNombre = [row.conductor_name, row.aux1_name, row.aux2_name, row.conductor, row.auxiliar];
+  return camposNombre.some(campo => coincideTrabajador(campo, nombreTrabajador));
 }
 
 function getChileTodayParts() {
@@ -168,17 +179,26 @@ function mapearRutaLiviana(row, fecha) {
       : '') ||
     '—';
 
+  const auxiliares = [row?.aux1_name, row?.aux2_name]
+    .map(v => String(v || '').trim())
+    .filter(Boolean);
+  const auxiliarTexto = auxiliares.length > 0
+    ? auxiliares.join(' / ')
+    : (row?.auxiliar || 'Sin Auxiliar');
+
+  const m3Num = Number(row?.m3) || 0;
+
   return {
     fecha,
-    conductor: row?.conductor || '—',
-    auxiliar: row?.auxiliar || 'Sin Auxiliar',
+    conductor: row?.conductor_name || row?.conductor || '—',
+    auxiliar: auxiliarTexto,
     camion: row?.camion || '—',
     tipo_equipo: row?.tipo_equipo || '',
     n_vuelta: row?.n_vuelta ?? '',
     ruta: row?.ruta || '—',
     cliente: row?.operacion || row?.cliente || '—',
     locales: Number(row?.locales) || (Array.isArray(row?.paradas) ? row.paradas.length : 0),
-    m3: Number(row?.m3) || 0,
+    m3: Number(m3Num.toFixed(2)),
     referencia
   };
 }
@@ -286,10 +306,7 @@ export default function PortalConductoresMobile() {
         (planRows || []).forEach(dayRow => {
           if (!dayRow?.fecha || !Array.isArray(dayRow.assignments)) return;
           dayRow.assignments.forEach(r => {
-            if (
-              coincideTrabajador(r?.conductor, matchedStaff.name) ||
-              coincideTrabajador(r?.auxiliar, matchedStaff.name)
-            ) {
+            if (coincideEnRuta(r, rutClean, matchedStaff.name)) {
               workerRoutes.push(mapearRutaLiviana(r, dayRow.fecha));
             }
           });
@@ -362,21 +379,21 @@ export default function PortalConductoresMobile() {
   // VISTA 1: LOGIN POR RUT
   if (!worker) {
     return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
-        <div className="w-full max-w-sm bg-white border border-slate-200 rounded-3xl shadow-xl p-6 space-y-6">
-          <div className="space-y-2">
-            <div className="w-12 h-12 rounded-2xl bg-blue-600 text-white flex items-center justify-center font-black text-lg shadow-sm">
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4 sm:p-6">
+        <div className="w-full max-w-lg bg-white border border-slate-200 rounded-3xl shadow-xl p-7 sm:p-10 space-y-6">
+          <div className="space-y-3">
+            <div className="w-14 h-14 rounded-2xl bg-blue-600 text-white flex items-center justify-center font-black text-xl shadow-sm">
               KL
             </div>
-            <h1 className="text-xl font-bold text-slate-900">Portal de Rutas</h1>
-            <p className="text-xs text-slate-500 leading-relaxed">
+            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900">Portal de Rutas</h1>
+            <p className="text-sm sm:text-base text-slate-500 leading-relaxed">
               Ingresa con tu <strong>RUT</strong> (sin puntos y con guion) registrado en Gestión Dotación para revisar tus rutas del periodo vigente ({periodo.label}).
             </p>
           </div>
 
-          <form onSubmit={handleLoginSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <label htmlFor="portal-rut-input" className="block text-xs font-semibold text-slate-700">
+          <form onSubmit={handleLoginSubmit} className="space-y-5">
+            <div className="space-y-2">
+              <label htmlFor="portal-rut-input" className="block text-sm font-semibold text-slate-700">
                 RUT (sin puntos y con guion)
               </label>
               <input
@@ -391,13 +408,13 @@ export default function PortalConductoresMobile() {
                   const clean = normalizarRut(raw);
                   setRutInput(clean.length >= 2 ? formatearRut(clean) : clean);
                 }}
-                className="w-full px-3.5 py-2.5 text-sm font-mono rounded-xl bg-slate-50 border border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="w-full px-4 py-3.5 text-base font-mono rounded-2xl bg-slate-50 border border-slate-200 text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
               />
             </div>
 
             {errorMsg && (
-              <div className="flex items-start gap-2 p-2.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
-                <AlertCircle size={15} className="shrink-0 mt-0.5" />
+              <div className="flex items-start gap-2 p-3 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">
+                <AlertCircle size={17} className="shrink-0 mt-0.5" />
                 <span>{errorMsg}</span>
               </div>
             )}
@@ -405,13 +422,13 @@ export default function PortalConductoresMobile() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-semibold text-sm transition-colors cursor-pointer"
+              className="w-full py-3.5 px-5 rounded-2xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-semibold text-base transition-colors cursor-pointer"
             >
               {loading ? 'Consultando...' : 'Ingresar a mis rutas'}
             </button>
           </form>
 
-          <p className="text-center text-[11px] text-slate-400">
+          <p className="text-center text-xs text-slate-400">
             Acceso por RUT • Solo periodo actual
           </p>
         </div>

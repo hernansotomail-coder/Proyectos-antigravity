@@ -29,8 +29,11 @@ AS $$
   )
   SELECT
     pa.fecha,
-    r->>'conductor' AS conductor,
-    r->>'auxiliar' AS auxiliar,
+    COALESCE(NULLIF(r->>'conductor_name', ''), r->>'conductor') AS conductor,
+    COALESCE(
+      NULLIF(concat_ws(' / ', NULLIF(r->>'aux1_name', ''), NULLIF(r->>'aux2_name', '')), ''),
+      r->>'auxiliar'
+    ) AS auxiliar,
     r->>'camion' AS camion,
     r->>'tipo_equipo' AS tipo_equipo,
     r->>'n_vuelta' AS n_vuelta,
@@ -52,7 +55,9 @@ AS $$
   CROSS JOIN target t
   WHERE pa.fecha = ANY(p_dates)
     AND (
-      lower(regexp_replace(trim(coalesce(r->>'conductor', '')), '\s+', ' ', 'g')) = t.norm_name
+      lower(regexp_replace(trim(coalesce(r->>'conductor_name', r->>'conductor', '')), '\s+', ' ', 'g')) = t.norm_name
+      OR lower(regexp_replace(trim(coalesce(r->>'aux1_name', '')), '\s+', ' ', 'g')) = t.norm_name
+      OR lower(regexp_replace(trim(coalesce(r->>'aux2_name', '')), '\s+', ' ', 'g')) = t.norm_name
       OR lower(regexp_replace(trim(coalesce(r->>'auxiliar', '')), '\s+', ' ', 'g')) = t.norm_name
     );
 $$;
