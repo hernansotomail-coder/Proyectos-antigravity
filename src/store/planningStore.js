@@ -667,7 +667,8 @@ export const fetchPlanningStateFromDb = async () => {
     const allKeys = (keysData || []).map(k => k.fecha).filter(Boolean);
     if (allKeys.length === 0) return null;
 
-    const internalKeys = allKeys.filter(k => k.startsWith('__'));
+    const neededInternalKeys = new Set(['__ruteo_overrides__', '__transformed_routes__']);
+    const internalKeys = allKeys.filter(k => neededInternalKeys.has(k));
     const recentDateKeys = allKeys
       .filter(k => !k.startsWith('__') && k !== 'Sin Fecha')
       .sort((a, b) => parseDmyTimestamp(b) - parseDmyTimestamp(a))
@@ -678,7 +679,7 @@ export const fetchPlanningStateFromDb = async () => {
     const { data, error } = await withTimeout(
       supabase
         .from('planning_assignments')
-        .select('*')
+        .select('fecha, assignments')
         .in('fecha', targetKeys),
       25000
     );

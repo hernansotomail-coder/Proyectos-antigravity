@@ -81,13 +81,13 @@ function App() {
     const versionInterval = setInterval(checkAppVersionUpdate, 45000);
     window.addEventListener('focus', checkAppVersionUpdate);
 
-    // 3. Intervalo periódico en segundo plano para refrescar flota y dotación si la conexión falló
+    // 3. Intervalo periódico de respaldo en segundo plano (5 min; Realtime ya sincroniza al instante)
     const refreshInterval = setInterval(() => {
       // Optimización: si la pestaña está en segundo plano u oculta, pausar para no gastar red ni CPU
       if (typeof document !== 'undefined' && document.hidden) return;
       useFleetStore.getState().fetchFleet?.();
       useStaffStore.getState().fetchStaff?.();
-    }, 60000); // Cada 1 minuto
+    }, 300000); // Cada 5 minutos
 
     // 3. Suscripciones Realtime a Supabase: sincroniza automáticamente entre notebooks
     let debounceTimer = null;
@@ -98,7 +98,6 @@ function App() {
         .channel('realtime:planning_assignments')
         .on('postgres_changes', { event: '*', schema: 'public', table: 'planning_assignments' }, (payload) => {
           const changedFecha = payload?.new?.fecha || payload?.old?.fecha;
-          console.log('[Realtime] Notificación de actualización en planning_assignments:', changedFecha || payload);
           if (changedFecha === '__fleet_extended_meta__') {
             if (fleetTimer) clearTimeout(fleetTimer);
             fleetTimer = setTimeout(() => {
@@ -113,6 +112,17 @@ function App() {
             }, 600);
             return;
           }
+          // Claves gestionadas por otros módulos/canales o bajo demanda: evitar recargar todo planning
+          if (
+            changedFecha === '__estatus_diario__' ||
+            changedFecha === '__user_permissions__' ||
+            changedFecha === '__saved_history__' ||
+            changedFecha === '__change_history__' ||
+            (typeof changedFecha === 'string' && changedFecha.startsWith('__pago_'))
+          ) {
+            return;
+          }
+          console.log('[Realtime] Notificación de actualización en planning_assignments:', changedFecha || payload);
           if (debounceTimer) clearTimeout(debounceTimer);
           debounceTimer = setTimeout(() => {
             const status = usePlanningStore.getState().cloudSyncStatus;

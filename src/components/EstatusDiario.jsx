@@ -472,14 +472,19 @@ export default function EstatusDiario() {
 
     channelRef.current = channel;
 
-    // 3. Respaldo de sincronización continua (Polling ligero cada 15 segundos + al enfocar ventana)
+    // 3. Respaldo de sincronización (5 min; Realtime ya sincroniza al instante) + al enfocar con cooldown de 30s
+    let lastStatusFocusSyncAt = Date.now();
     const syncInterval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
+      lastStatusFocusSyncAt = Date.now();
       loadRemoteStatus(true);
-    }, 15000);
+    }, 300000);
 
     const handleVisibilityOrFocus = () => {
       if (typeof document !== 'undefined' && !document.hidden) {
+        const now = Date.now();
+        if (now - lastStatusFocusSyncAt < 30000) return;
+        lastStatusFocusSyncAt = now;
         loadRemoteStatus(true);
       }
     };
@@ -640,14 +645,19 @@ export default function EstatusDiario() {
       })
       .subscribe();
 
-    // 3. Polling ligero cada 15 segundos + al enfocar pestaña para garantizar actualización en todo momento
+    // 3. Respaldo cada 5 min (Realtime ya sincroniza cambios) + al enfocar pestaña con cooldown de 30s
+    let lastDispFocusSyncAt = Date.now();
     const dispPollInterval = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
+      lastDispFocusSyncAt = Date.now();
       fetchDisp(true);
-    }, 15000);
+    }, 300000);
 
     const handleDispFocus = () => {
       if (typeof document !== 'undefined' && !document.hidden) {
+        const now = Date.now();
+        if (now - lastDispFocusSyncAt < 30000) return;
+        lastDispFocusSyncAt = now;
         fetchDisp(true);
       }
     };

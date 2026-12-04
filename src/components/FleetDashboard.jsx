@@ -161,23 +161,26 @@ export default function FleetDashboard({ isSpidOnly: propIsSpidOnly }) {
 
   useEffect(() => {
     fetchFleet();
-    // Refrescar automáticamente cada 30s y al volver a enfocar la ventana/pestaña para mantener sincronización entre computadores
+    let lastFocusSyncAt = Date.now();
+    // Respaldo cada 5 min (Realtime ya sincroniza cambios) + al enfocar con cooldown de 30s
     const pollTimer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
+      lastFocusSyncAt = Date.now();
       fetchFleet();
-    }, 30000);
-    const onFocus = () => {
+    }, 300000);
+    const syncWithCooldown = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const now = Date.now();
+      if (now - lastFocusSyncAt < 30000) return;
+      lastFocusSyncAt = now;
       fetchFleet();
     };
-    const onVisibility = () => {
-      if (!document.hidden) fetchFleet();
-    };
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', syncWithCooldown);
+    document.addEventListener('visibilitychange', syncWithCooldown);
     return () => {
       clearInterval(pollTimer);
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', syncWithCooldown);
+      document.removeEventListener('visibilitychange', syncWithCooldown);
     };
   }, [fetchFleet]);
 
