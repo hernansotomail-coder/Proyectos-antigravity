@@ -86,6 +86,21 @@ function createAdquimLogoDataUrl() {
 }
 
 /**
+ * Carga una imagen pública como DataURL para incrustarla en jsPDF.
+ */
+async function loadImageDataUrl(url) {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const blob = await res.blob();
+  return await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
  * Genera el PDF del Certificado de Tratamiento Realizado ADQUIM
  * y solicita al usuario la carpeta/ruta donde desea guardarlo.
  *
@@ -314,6 +329,15 @@ export async function generateAndSaveCertificatePdf({
 
   // Firma derecha
   const sigX = pageWidth - marginX - 58;
+  try {
+    const sigDataUrl = await loadImageDataUrl('/logos/adquim-firma.png');
+    if (sigDataUrl) {
+      // Imagen de firma centrada sobre la línea (relación ~160x97)
+      doc.addImage(sigDataUrl, 'PNG', sigX + 9, y - 1.5, 34, 20.6);
+    }
+  } catch (e) {
+    // ignore signature image error
+  }
   doc.setDrawColor(51, 65, 85);
   doc.setLineWidth(0.4);
   doc.line(sigX, y + 18, sigX + 52, y + 18);

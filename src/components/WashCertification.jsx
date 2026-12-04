@@ -360,6 +360,7 @@ export default function WashCertification() {
         // Criterio "Emisión de certificado":
         // 1) ¿Camión tiene emisión de certificación entre los 30 días? -> Si es NO (vencida o sin_cert)
         // 2) ¿La fecha del último lavado es como máximo 3 días antes de la fecha actual? -> Si es SÍ
+        // 3) ¿El registro de lavado incluye el servicio "Sanitización"? -> Si es SÍ
         const hasCertWithin30Days = certInfo.status === 'al_dia' || certInfo.status === 'por_vencer';
         const washDateStr = lastTelegramWash?.chileDateOnly || truck.fecha_ultimo_lavado || '';
         const washDateParsed = parseDateOnly(washDateStr);
@@ -373,7 +374,16 @@ export default function WashCertification() {
           daysSinceWash = Math.floor((t0.getTime() - w0.getTime()) / (1000 * 60 * 60 * 24));
         }
         const isLastWashRecent = daysSinceWash !== null && daysSinceWash >= 0 && daysSinceWash <= 3;
-        const isPendingEmission = !hasCertWithin30Days && isLastWashRecent;
+        const hasSanitizacion =
+          Array.isArray(lastTelegramWash?.servicesList) &&
+          lastTelegramWash.servicesList.some((s) =>
+            String(s || '')
+              .normalize('NFD')
+              .replace(/[\u0300-\u036f]/g, '')
+              .toLowerCase()
+              .includes('sanitizacion')
+          );
+        const isPendingEmission = !hasCertWithin30Days && isLastWashRecent && hasSanitizacion;
 
         return {
           ...truck,

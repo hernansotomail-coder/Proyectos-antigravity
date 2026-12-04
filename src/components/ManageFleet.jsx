@@ -1062,16 +1062,19 @@ export default function ManageFleet() {
                                 );
                               })()}
                             </div>
-                          ) : (
-                            <span className={`px-2 py-1 rounded-md text-[10px] font-bold ${
-                              truck.status === 'Activo' ? 'bg-green-100 text-green-700' : 
-                              truck.status === 'Baja' ? 'bg-red-100 text-red-700' : 
-                              truck.status === 'Por documentación' ? 'bg-orange-100 text-orange-700' : 
-                              'bg-slate-100 text-slate-600'
-                            }`}>
-                              {truck.status}
-                            </span>
-                          )}
+                          ) : (() => {
+                            const displayStatus = isOperationalFleetStatus(truck.status) ? truck.status : 'Activo';
+                            return (
+                              <span className={`px-2 py-1 rounded-md text-[10px] font-bold ${
+                                displayStatus === 'Activo' ? 'bg-green-100 text-green-700' : 
+                                displayStatus === 'Baja' ? 'bg-red-100 text-red-700' : 
+                                displayStatus === 'Por documentación' ? 'bg-orange-100 text-orange-700' : 
+                                'bg-slate-100 text-slate-600'
+                              }`}>
+                                {displayStatus}
+                              </span>
+                            );
+                          })()}
                         </td>
                         <td className="px-3 py-2 font-bold text-slate-700">{truck.plate}</td>
                         <td className="px-3 py-2 text-slate-600 font-mono font-bold">{truck.internal_number || '-'}</td>
