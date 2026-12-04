@@ -257,7 +257,7 @@ export async function generateAndSaveCertificatePdf({
   doc.text(expirationDateDmy, marginX + 136, y + 17);
 
   // --- 5. TRATAMIENTO APLICADO ---
-  y += 31;
+  y += 28;
   doc.setFillColor(20, 66, 140);
   doc.rect(marginX, y, contentWidth, 7, 'F');
   doc.setFont('helvetica', 'bold');
@@ -295,7 +295,7 @@ export async function generateAndSaveCertificatePdf({
   });
 
   // --- 6. RECOMENDACIONES ---
-  y += 54;
+  y += 51;
   doc.setFillColor(20, 66, 140);
   doc.rect(marginX, y, contentWidth, 7, 'F');
   doc.setFont('helvetica', 'bold');
@@ -315,7 +315,7 @@ export async function generateAndSaveCertificatePdf({
   doc.text(splitRec, marginX + 3, y + 6);
 
   // --- 7. QR + FIRMA ---
-  y += 23;
+  y += 19;
   try {
     const qrDataUrl = await QRCode.toDataURL('https://www.adquim.com', {
       width: 240,
@@ -327,33 +327,33 @@ export async function generateAndSaveCertificatePdf({
     // ignore QR error
   }
 
-  // Firma derecha
+  // Firma derecha (imagen completa con línea y "Encargado Adquim")
   const sigX = pageWidth - marginX - 58;
   try {
     const sigDataUrl = await loadImageDataUrl('/logos/adquim-firma.png');
     if (sigDataUrl) {
-      // Imagen de firma centrada sobre la línea (relación ~160x97)
-      doc.addImage(sigDataUrl, 'PNG', sigX + 9, y - 1.5, 34, 20.6);
+      // Relación 195x120 (~1.625:1) -> 44 x 27.1 mm centrada en el bloque de 52 mm
+      doc.addImage(sigDataUrl, 'PNG', sigX + 4, y - 2, 44, 27.1);
     }
   } catch (e) {
-    // ignore signature image error
+    // Fallback si no carga la imagen
+    doc.setDrawColor(51, 65, 85);
+    doc.setLineWidth(0.4);
+    doc.line(sigX, y + 18, sigX + 52, y + 18);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(15, 23, 42);
+    doc.text('Encargado Adquim', sigX + 26, y + 23, { align: 'center' });
   }
-  doc.setDrawColor(51, 65, 85);
-  doc.setLineWidth(0.4);
-  doc.line(sigX, y + 18, sigX + 52, y + 18);
-  doc.setFont('helvetica', 'bold');
-  doc.setFontSize(9.5);
-  doc.setTextColor(15, 23, 42);
-  doc.text('Encargado Adquim', sigX + 26, y + 23, { align: 'center' });
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(71, 85, 105);
-  doc.text('Resolución ISP.', sigX + 26, y + 27.5, { align: 'center' });
+  doc.text('Resolución ISP.', sigX + 26, y + 29, { align: 'center' });
   doc.setTextColor(20, 66, 140);
-  doc.text('www.adquim.com', sigX + 26, y + 32, { align: 'center' });
+  doc.text('www.adquim.com', sigX + 26, y + 33.5, { align: 'center' });
 
   // --- 8. PIE DE PÁGINA SEREMI ---
-  const footerY = doc.internal.pageSize.getHeight() - 18;
+  const footerY = doc.internal.pageSize.getHeight() - 13;
   doc.setDrawColor(203, 213, 225);
   doc.line(marginX, footerY - 4, pageWidth - marginX, footerY - 4);
   doc.setFont('helvetica', 'bold');
