@@ -4,7 +4,6 @@ import {
   useFleetStore, isVehicleExternal, isVehicleBaja, 
   isVehicleEnTaller, getVehicleTallerDays, getVehicleTallerStatus 
 } from '../store/fleetStore';
-import { getCertExpirationInfo } from './WashDashboard';
 import { Button } from './ui/Button';
 import { 
   Download, ChevronDown, ChevronUp, ArrowUpDown, Truck, 
@@ -76,7 +75,54 @@ const getDocumentStatus = (days) => {
   return 'green'; // > 30 dias
 };
 
-// Semáforo de Certificación (viene desde Lavados - Requisito 2):
+// Helper para calcular la fecha de vencimiento sumando 1 MES COMPLETO a la fecha de Emisión de certificado
+export const getCertExpirationInfo = (dateStr) => {
+  if (!dateStr) return { expirationDate: null, expirationDateFormatted: null, diffDays: null };
+  const cleanStr = String(dateStr).trim().split(' ')[0].split('T')[0];
+  const parts = cleanStr.split(/[-/]/);
+  let certDate = null;
+  if (parts.length === 3) {
+    if (parts[0].length === 4) {
+      certDate = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+    } else {
+      certDate = new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
+    }
+  } else {
+    certDate = new Date(cleanStr);
+  }
+
+  if (!certDate || isNaN(certDate.getTime())) {
+    return { expirationDate: null, expirationDateFormatted: null, diffDays: null };
+  }
+
+  const expDate = new Date(certDate.getTime());
+  const origDay = certDate.getDate();
+  expDate.setMonth(expDate.getMonth() + 1);
+  if (expDate.getDate() !== origDay) {
+    expDate.setDate(0);
+  }
+
+  const expDay = String(expDate.getDate()).padStart(2, '0');
+  const expMonth = String(expDate.getMonth() + 1).padStart(2, '0');
+  const expYear = expDate.getFullYear();
+  const expirationDateFormatted = `${expDay}/${expMonth}/${expYear}`;
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const targetExp = new Date(expDate);
+  targetExp.setHours(0, 0, 0, 0);
+
+  const diffTime = targetExp - today;
+  const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
+  return {
+    expirationDate: expDate,
+    expirationDateFormatted,
+    diffDays
+  };
+};
+
+// Semáforo de Certificación (viene desde Certificación de lavados - Emisión de certificado):
 // - Igual o mayor a la fecha de vencimiento (diffDays <= 0): Rojo (vencido)
 // - Cuando falten 1 a 3 días para vencer (diffDays <= 3): Amarillo
 // - Fuera de estos dos rangos (diffDays >= 4): Verde
@@ -214,7 +260,7 @@ export default function FleetDashboard({ isSpidOnly: propIsSpidOnly }) {
       const tDays = enTaller ? (getVehicleTallerDays(f) ?? 0) : null;
       const tStatus = enTaller ? getVehicleTallerStatus(tDays) : 'N/A';
 
-      // Fecha de Certificación que viene desde "Lavados" (vigencia 1 mes)
+      // Fecha de Emisión de certificado que viene desde "Certificación de lavados" (vigencia 1 mes)
       const certInfo = getCertExpirationInfo(f.ultima_certificacion);
       const certStatus = getCertificacionSemaphore(certInfo.diffDays);
       const parsedCertSort = parseDocDate(f.ultima_certificacion);
@@ -762,8 +808,8 @@ export default function FleetDashboard({ isSpidOnly: propIsSpidOnly }) {
                       text={f.certDateDisplay || 'N/A'}
                       title={
                         f.certDateDisplay
-                          ? `Certificación Lavados: ${f.certDateDisplay} | Vence (+1 mes): ${f.certExpDate} (${f.certDays <= 0 ? 'Vencida' : `Faltan ${f.certDays} día(s)`})`
-                          : 'Sin fecha de certificación registrada en Lavados'
+                          ? `Emisión de certificado (Certificación de lavados): ${f.certDateDisplay} | Vence (+1 mes): ${f.certExpDate} (${f.certDays <= 0 ? 'Vencida' : `Faltan ${f.certDays} día(s)`})`
+                          : 'Sin fecha de emisión registrada en Certificación de lavados'
                       }
                     />
                   </td>

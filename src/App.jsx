@@ -15,9 +15,7 @@ const RouteDispatch = lazy(() => import('./components/RouteDispatch'));
 const AddFleet = lazy(() => import('./components/AddFleet'));
 const ManageFleet = lazy(() => import('./components/ManageFleet'));
 const FleetDashboard = lazy(() => import('./components/FleetDashboard'));
-const WashDashboard = lazy(() => import('./components/WashDashboard'));
 const WashCertification = lazy(() => import('./components/WashCertification'));
-const FleetWashes = lazy(() => import('./components/FleetWashes'));
 const DailyPlanning = lazy(() => import('./components/DailyPlanning'));
 const RuteoView = lazy(() => import('./components/RuteoView'));
 const Briefing = lazy(() => import('./components/Briefing'));
@@ -153,6 +151,16 @@ function App() {
         })
         .subscribe();
 
+      const channelWashes = supabase
+        .channel('realtime:registro_servicios_flota_global')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'registro_servicios_flota' }, () => {
+          if (fleetTimer) clearTimeout(fleetTimer);
+          fleetTimer = setTimeout(() => {
+            useFleetStore.getState().fetchFleet?.();
+          }, 600);
+        })
+        .subscribe();
+
       return () => {
         clearInterval(refreshInterval);
         clearInterval(versionInterval);
@@ -164,6 +172,7 @@ function App() {
           supabase.removeChannel(channelPlanning);
           supabase.removeChannel(channelFleet);
           supabase.removeChannel(channelStaff);
+          supabase.removeChannel(channelWashes);
         } catch (e) {}
       };
     } catch (err) {
@@ -189,11 +198,9 @@ function App() {
             <Route path="route-dispatch-external" element={<Login><RouteDispatch onlyExternal={true} /></Login>} />
             <Route path="fleet-dashboard" element={<Login><FleetDashboard /></Login>} />
             <Route path="fleet-spid" element={<Login><FleetDashboard isSpidOnly={true} /></Login>} />
-            <Route path="wash-dashboard" element={<Login><WashDashboard /></Login>} />
             <Route path="wash-certification" element={<Login><WashCertification /></Login>} />
             <Route path="fleet" element={<Login><AddFleet /></Login>} />
             <Route path="manage-fleet" element={<Login><ManageFleet /></Login>} />
-            <Route path="fleet-washes" element={<Login><FleetWashes /></Login>} />
             <Route path="daily-planning" element={<Login><DailyPlanning /></Login>} />
             <Route path="ruteo" element={<Login><RuteoView /></Login>} />
             <Route path="estatus-diario" element={<Login><EstatusDiario /></Login>} />

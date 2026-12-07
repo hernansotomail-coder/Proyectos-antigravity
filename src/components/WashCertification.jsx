@@ -549,6 +549,7 @@ export default function WashCertification() {
         toast.error('No se pudo eliminar el registro en Supabase.');
       } else {
         setRecords((prev) => prev.filter((r) => r.id !== rec.id));
+        fetchFleet?.();
         toast.success(`Registro de ${rec.camion || 'S/N'} eliminado.`);
       }
     } catch (err) {

@@ -370,6 +370,43 @@ export const isVehicleExternal = (f) => {
   return false;
 };
 
+// Convertir fecha/timestamp a YYYY-MM-DD en zona horaria de Chile (America/Santiago)
+const getChileDateYmd = (dateInput) => {
+  if (!dateInput) return null;
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (isNaN(d.getTime())) return null;
+  try {
+    const parts = new Intl.DateTimeFormat('es-CL', {
+      timeZone: 'America/Santiago',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).formatToParts(d);
+    const map = {};
+    parts.forEach((p) => { map[p.type] = p.value; });
+    if (map.year && map.month && map.day) {
+      return `${map.year}-${map.month}-${map.day}`;
+    }
+  } catch (e) {}
+  return null;
+};
+
+const fetchLatestWashRecordsFromDb = async () => {
+  try {
+    const { data, error } = await withTimeout(
+      supabase
+        .from('registro_servicios_flota')
+        .select('camion, fecha_registro')
+        .order('fecha_registro', { ascending: false }),
+      4000
+    );
+    if (error || !Array.isArray(data)) return [];
+    return data;
+  } catch (e) {
+    return [];
+  }
+};
+
 export const useFleetStore = create((set, get) => ({
   fleetList: loadPersistedFleetList(),
   isLoading: false,
@@ -380,7 +417,7 @@ export const useFleetStore = create((set, get) => ({
       set({ isLoading: true });
     }
     try {
-      const [fleetRes, extendedMetaMap] = await Promise.all([
+      const [fleetRes, extendedMetaMap, washRecords] = await Promise.all([
         withTimeout(
           supabase
             .from('fleet')
@@ -388,7 +425,8 @@ export const useFleetStore = create((set, get) => ({
             .order('plate'),
           4000
         ),
-        fetchFleetExtendedMetaFromDb()
+        fetchFleetExtendedMetaFromDb(),
+        fetchLatestWashRecordsFromDb()
       ]);
 
       const { data, error } = fleetRes;
@@ -402,7 +440,24 @@ export const useFleetStore = create((set, get) => ({
       const overridesMap = loadPersistedFleetOverrides();
       const isAlreadyHealed = localStorage.getItem('keylogistics_fleet_overrides_healed_v2') === 'true';
       const pendingHealDbUpdates = [];
+      const pendingWashSyncUpdates = [];
       let metaNeedsSave = false;
+
+      // Indexar última fecha de lavado ("Fecha y hora (chile)") desde la matriz de Certificación de lavados
+      const latestWashYmdByVehicleId = new Map();
+      const latestWashYmdByCode = new Map();
+      (washRecords || []).forEach((rec) => {
+        const ymd = getChileDateYmd(rec?.fecha_registro);
+        if (!ymd) return;
+        const matched = matchVehicleByCode(rec.camion, '', data || []);
+        if (matched?.id && !latestWashYmdByVehicleId.has(matched.id)) {
+          latestWashYmdByVehicleId.set(matched.id, ymd);
+        }
+        const normCamion = normalizeVehicleCode(rec.camion);
+        if (normCamion && !latestWashYmdByCode.has(normCamion)) {
+          latestWashYmdByCode.set(normCamion, ymd);
+        }
+      });
 
       const enriched = (data || []).map(f => {
         const intKey = f.internal_number ? String(f.internal_number).trim() : null;
@@ -466,6 +521,17 @@ export const useFleetStore = create((set, get) => ({
           resolvedDiasTaller = null;
         }
 
+        const matrixLastWashYmd =
+          (idKey && latestWashYmdByVehicleId.get(idKey)) ||
+          (normIntKey && latestWashYmdByCode.get(normIntKey)) ||
+          (normPlateKey && latestWashYmdByCode.get(normPlateKey)) ||
+          null;
+
+        const resolvedLastWash = matrixLastWashYmd || mergedDbRow.fecha_ultimo_lavado || washInfo.fecha_ultimo_lavado || null;
+        if (matrixLastWashYmd && matrixLastWashYmd !== f.fecha_ultimo_lavado && f.id) {
+          pendingWashSyncUpdates.push({ id: f.id, fecha_ultimo_lavado: matrixLastWashYmd });
+        }
+
         const vehicleObj = {
           ...mergedDbRow,
           id: f.id,
@@ -476,7 +542,7 @@ export const useFleetStore = create((set, get) => ({
           tipo_flota: tipo,
           empresa_externa: empresa,
           ultima_certificacion: mergedDbRow.ultima_certificacion || washInfo.ultima_certificacion || null,
-          fecha_ultimo_lavado: mergedDbRow.fecha_ultimo_lavado || washInfo.fecha_ultimo_lavado || null,
+          fecha_ultimo_lavado: resolvedLastWash,
           fecha_deshielo: resolvedDeshielo,
           fecha_ingreso_taller: resolvedFechaTaller,
           dias_taller: resolvedDiasTaller
@@ -524,6 +590,21 @@ export const useFleetStore = create((set, get) => ({
 
       if (metaNeedsSave) {
         persistFleetExtendedMetaToDb(extendedMetaMap);
+      }
+
+      if (pendingWashSyncUpdates.length > 0) {
+        setTimeout(async () => {
+          for (const item of pendingWashSyncUpdates) {
+            try {
+              await supabase
+                .from('fleet')
+                .update({ fecha_ultimo_lavado: item.fecha_ultimo_lavado })
+                .eq('id', item.id);
+            } catch (e) {
+              break;
+            }
+          }
+        }, 800);
       }
 
       // Auto-sincronizar hacia Supabase si en este equipo hay datos locales de lavados/certificaciones
