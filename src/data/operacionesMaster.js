@@ -8739,6 +8739,7 @@ export const PETROLERAS_TRANSPORTISTAS = ['T300', 'T302', 'T312'];
 
 export const PETROLERAS_SUBCATEGORIES = [
   { code: 'T300', label: 'T300 - Flota Aire - Petroleras' },
+  { code: 'COPEC', label: 'T300 - Copec' },
   { code: 'T302', label: 'T302 - Franquicias Copec - Exclusivo' },
   { code: 'T312', label: 'T312 - Enex Unitario' }
 ];
@@ -8769,6 +8770,32 @@ export function isRedespachoCopecRoute(ruta) {
   if (!match) return false;
   const num = parseInt(match[0], 10);
   return !isNaN(num) && num >= 2901 && num <= 2930;
+}
+
+// Rutas 3800 a 3870 -> "Grupo copec"
+export function isGrupoCopecFirstRoute(ruta) {
+  if (!ruta) return false;
+  const clean = String(ruta).trim().replace(/^0+/, '');
+  const base = clean.split(/[-_]/)[0];
+  const match = base.match(/^\d+/);
+  if (!match) return false;
+  const num = parseInt(match[0], 10);
+  return !isNaN(num) && num >= 3800 && num <= 3870;
+}
+
+// Rutas 8200 a 8210 -> "Grupo Copec 2da vuelta" (operación / filtro: "Grupo copec")
+export function isGrupoCopecSecondRoute(ruta) {
+  if (!ruta) return false;
+  const clean = String(ruta).trim().replace(/^0+/, '');
+  const base = clean.split(/[-_]/)[0];
+  const match = base.match(/^\d+/);
+  if (!match) return false;
+  const num = parseInt(match[0], 10);
+  return !isNaN(num) && num >= 8200 && num <= 8210;
+}
+
+export function isGrupoCopecRoute(ruta) {
+  return isGrupoCopecFirstRoute(ruta) || isGrupoCopecSecondRoute(ruta);
 }
 
 // Resuelve la Operación oficial a partir de código de transportista, owner y ruta
@@ -8812,6 +8839,11 @@ export function resolveOperationByTransportistaAndOwner({ transportista = '', ow
   // 2b. Redespacho Copec-AA: rutas 2901 a 2930 -> REDESPACHO
   if (isRedespachoCopecRoute(cleanRuta) || upperFallback.includes('REDESPACHO COPEC')) {
     return 'REDESPACHO';
+  }
+
+  // 2c. Grupo copec: rutas 3800 a 3870 y 8200 a 8210 -> Grupo copec
+  if (isGrupoCopecRoute(cleanRuta) || upperFallback.includes('GRUPO COPEC')) {
+    return 'Grupo copec';
   }
 
   // 3. Petroleras: T300, T302, T312
@@ -8986,6 +9018,7 @@ export const ALL_OPERACIONES = [
   "Carls Jr",
   "Centralizado",
   "El Golfo",
+  "Grupo copec",
   "Juan Valdez",
   "Keyfoods",
   "Newrest ByI",
@@ -9039,6 +9072,11 @@ export function canonicalizeOperation(name) {
   // Redespacho Copec-AA (rutas 2901 a 2930)
   if (upper.includes('REDESPACHO COPEC') || upper === 'REDESPACHO') {
     return 'REDESPACHO';
+  }
+
+  // Grupo copec (rutas 3800 a 3870 y 8200 a 8210) - evaluar antes de COPEC genérico
+  if (upper.includes('GRUPO COPEC')) {
+    return 'Grupo copec';
   }
 
   // Petroleras: considera T300 (Flota Aire - Petroleras), T302 (Franquicias Copec - Exclusivo) y T312 (Enex Unitario)
@@ -9176,6 +9214,26 @@ export function findOperationForRoute(routeCode) {
     };
   }
 
+  // Rutas 3800 a 3870 -> Grupo copec
+  if (!isNaN(num) && num >= 3800 && num <= 3870) {
+    return {
+      ruta: String(num),
+      denominacion: 'Grupo copec',
+      operacion: 'Grupo copec',
+      transportista: ''
+    };
+  }
+
+  // Rutas 8200 a 8210 -> Grupo Copec 2da vuelta (en filtros/operación: Grupo copec)
+  if (!isNaN(num) && num >= 8200 && num <= 8210) {
+    return {
+      ruta: String(num),
+      denominacion: 'Grupo Copec 2da vuelta',
+      operacion: 'Grupo copec',
+      transportista: ''
+    };
+  }
+
   const entry = ROUTE_OPERATIONS_MAP[key] || ROUTE_OPERATIONS_MAP[clean] || null;
   if (entry && entry.transportista === 'T311') {
     return {
@@ -9193,6 +9251,9 @@ export function getOperacionName(routeCode, fallbackClient = '', transportista =
   }
   if (isRedespachoCopecRoute(routeCode)) {
     return 'REDESPACHO';
+  }
+  if (isGrupoCopecRoute(routeCode)) {
+    return 'Grupo copec';
   }
   const byTransp = resolveOperationByTransportistaAndOwner({
     transportista,
@@ -9258,6 +9319,12 @@ export function getAllOperationsForRoute(r) {
   // 1c. Rutas 2901 a 2930 siempre "REDESPACHO"
   if (isRedespachoCopecRoute(rawRuta)) {
     ops.add('REDESPACHO');
+    return Array.from(ops);
+  }
+
+  // 1d. Rutas 3800 a 3870 y 8200 a 8210 siempre "Grupo copec"
+  if (isGrupoCopecRoute(rawRuta)) {
+    ops.add('Grupo copec');
     return Array.from(ops);
   }
 

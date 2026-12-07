@@ -18,6 +18,7 @@ import {
   isFiveDigitRoute,
   isAramarkFixedRoute,
   isRedespachoCopecRoute,
+  isGrupoCopecRoute,
   resolveOperationByTransportistaAndOwner,
   PETROLERAS_TRANSPORTISTAS,
   PETROLERAS_SUBCATEGORIES,
@@ -124,6 +125,16 @@ export const getBriefingOperation = (route) => {
     )
   ) {
     return 'REDESPACHO';
+  }
+
+  // 4c. Grupo copec (rutas 3800 a 3870 y 8200 a 8210) -> Grupo copec en Briefing (evaluar antes de COPEC/PETROLERAS)
+  if (
+    isGrupoCopecRoute(rawRuta) ||
+    [rawRuta, rawClient, rawDenom, rawOp].some(val =>
+      String(val || '').trim().toUpperCase().includes('GRUPO COPEC')
+    )
+  ) {
+    return 'Grupo copec';
   }
 
   // 5. Petroleras: considera T300, T302 y T312
@@ -240,6 +251,15 @@ export const classifyParadaForBriefing = (parada, parentRoute = {}) => {
     return { operacion: 'REDESPACHO', subCatCode: null };
   }
 
+  // 1e. Grupo copec (rutas 3800 a 3870 y 8200 a 8210) -> Grupo copec en Briefing
+  if (
+    isGrupoCopecRoute(rawRuta) ||
+    parentClient.includes('GRUPO COPEC') ||
+    parentDenom.includes('GRUPO COPEC')
+  ) {
+    return { operacion: 'Grupo copec', subCatCode: null };
+  }
+
   // 2. Juan Valdez: Owner C31274 (reparto T313 o centralizado T604) o T313 directo
   if (pOwner === 'C31274' && (pTransp === 'T313' || pTransp === 'T604' || !pTransp)) {
     return { operacion: 'Juan Valdez', subCatCode: null };
@@ -269,8 +289,11 @@ export const classifyParadaForBriefing = (parada, parentRoute = {}) => {
     return { operacion: 'Centralizado', subCatCode: null };
   }
 
-  // 3. Petroleras desglosado en T300, T302 y T312
+  // 3. Petroleras desglosado en T300, Copec (T300 + C00598/C18333), T302 y T312
   if (PETROLERAS_TRANSPORTISTAS.includes(pTransp)) {
+    if (pTransp === 'T300' && (pOwner.includes('C00598') || pOwner.includes('C18333'))) {
+      return { operacion: 'PETROLERAS', subCatCode: 'COPEC' };
+    }
     return { operacion: 'PETROLERAS', subCatCode: pTransp };
   }
 
@@ -289,6 +312,9 @@ export const classifyParadaForBriefing = (parada, parentRoute = {}) => {
   if (routeOp === 'PETROLERAS') {
     const rCodes = String(parentRoute?.codigo_transportista || parentRoute?.transportista || '').toUpperCase().match(/T\d{3}/g) || [];
     const matchedSub = rCodes.find(c => PETROLERAS_TRANSPORTISTAS.includes(c)) || 'T300';
+    if (matchedSub === 'T300' && (pOwner.includes('C00598') || pOwner.includes('C18333'))) {
+      return { operacion: 'PETROLERAS', subCatCode: 'COPEC' };
+    }
     return { operacion: 'PETROLERAS', subCatCode: matchedSub };
   }
   return { operacion: routeOp, subCatCode: null };
@@ -300,6 +326,7 @@ export const normalizeClientForBriefing = (rawName) => {
   if (upper === '8360' || upper === '1962' || upper.includes('ARAMARK') || upper.includes('CENTRALIZADO') || upper.includes('MEGAFRIO')) return 'Centralizado';
   if (upper.includes('SBARRO')) return 'Sbarro';
   if (upper.includes('REDESPACHO COPEC') || upper === 'REDESPACHO') return 'REDESPACHO';
+  if (upper.includes('GRUPO COPEC')) return 'Grupo copec';
   if (upper.startsWith('RUTA FAST FOOD') || upper.startsWith('FAST FOOD') || upper.includes('FAST FOOD') || upper.includes('PETROLER') || upper.includes('ENEX') || upper.includes('FRANQUICIA COPEC') || upper.includes('COPEC')) return 'PETROLERAS';
   if (upper.startsWith('ESPECIALES CARLS') || upper.startsWith('ESPECIAL CARLS') || upper.includes('ESPECIALES CARLS')) return 'Carls Jr';
   if (upper.startsWith('SBW') || upper.includes('SBW REDESPACHO') || upper.startsWith('SUBWAY')) return 'Subway';
@@ -1014,7 +1041,8 @@ export default function Briefing() {
           const clientName = rawOp || 'Otros';
           unit.opsSet.add(clientName);
           if (clientName === 'PETROLERAS') {
-            unit.petSubCodesSet.add(PETROLERAS_TRANSPORTISTAS.includes(subCatCode) ? subCatCode : 'T300');
+            const validSub = PETROLERAS_SUBCATEGORIES.some(s => s.code === subCatCode) ? subCatCode : 'T300';
+            unit.petSubCodesSet.add(validSub);
           }
 
           const cj = parseFloat(String(p.cantCJ || p.cajas || 0).replace(',', '.')) || 0;
@@ -1028,7 +1056,8 @@ export default function Briefing() {
         const clientName = rawOp || 'Otros';
         unit.opsSet.add(clientName);
         if (clientName === 'PETROLERAS') {
-          unit.petSubCodesSet.add(PETROLERAS_TRANSPORTISTAS.includes(subCatCode) ? subCatCode : 'T300');
+          const validSub = PETROLERAS_SUBCATEGORIES.some(s => s.code === subCatCode) ? subCatCode : 'T300';
+          unit.petSubCodesSet.add(validSub);
         }
 
         const cj = parseFloat(String(r.cantCJ || r.cajas || 0).replace(',', '.')) || 0;
@@ -1738,7 +1767,7 @@ export default function Briefing() {
                               <span>{r.operacion}</span>
                               {isPetroleras && (
                                 <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-blue-100 text-blue-800 border border-blue-200 normal-case">
-                                  T300 + T302 + T312
+                                  T300 + Copec + T302 + T312
                                 </span>
                               )}
                               {r.isManualOverride && (

@@ -8,6 +8,7 @@ import {
   isFiveDigitRoute, 
   isAramarkFixedRoute, 
   isRedespachoCopecRoute,
+  isGrupoCopecRoute,
   resolveOperationByTransportistaAndOwner, 
   PETROLERAS_TRANSPORTISTAS 
 } from '../data/operacionesMaster';
@@ -1356,6 +1357,8 @@ export const usePlanningStore = create((set, get) => ({
           resolvedOp = 'Centralizado';
         } else if (isRedespachoCopecRoute(g.ruta)) {
           resolvedOp = 'REDESPACHO';
+        } else if (isGrupoCopecRoute(g.ruta)) {
+          resolvedOp = 'Grupo copec';
         } else if (
           ownersArray.includes('C31274') &&
           transArray.every(t => t === 'T313' || t === 'T604')
@@ -2235,112 +2238,159 @@ export const usePlanningStore = create((set, get) => ({
       return false;
     }
 
-    const { transmittedAssignments, transformedRoutes } = get();
-    const fallbackFecha = normalizeDate(fecha) || normalizeDate(new Date());
-    const nextAssignments = { ...transmittedAssignments };
+    set({ cloudSyncStatus: 'syncing' });
 
-    // Agrupar rutas especiales por fecha efectiva (soporta archivos multi-fecha o mono-fecha)
-    const routesByDate = new Map();
-    specialRoutes.forEach((sr, idx) => {
-      const effFecha = normalizeDate(sr.fecha || sr.Fecha) || fallbackFecha;
-      if (!routesByDate.has(effFecha)) {
-        routesByDate.set(effFecha, []);
+    try {
+      const { transmittedAssignments, transformedRoutes } = get();
+      const fallbackFecha = normalizeDate(fecha) || normalizeDate(new Date());
+      const nextAssignments = { ...transmittedAssignments };
+
+      // Agrupar rutas especiales por fecha efectiva (soporta archivos multi-fecha o mono-fecha)
+      const routesByDate = new Map();
+      specialRoutes.forEach((sr, idx) => {
+        const effFecha = normalizeDate(sr.fecha || sr.Fecha) || fallbackFecha;
+        if (!routesByDate.has(effFecha)) {
+          routesByDate.set(effFecha, []);
+        }
+        routesByDate.get(effFecha).push({ ...sr, idx });
+      });
+
+      let totalAdded = 0;
+      let totalUpdated = 0;
+      let allCloudOk = true;
+      let latestSynced = {};
+
+      for (const [targetFecha, routesForDate] of routesByDate.entries()) {
+        // Consultar el estado más reciente en Supabase para esa fecha y evitar sobrescribir cambios de otros computadores
+        let cloudRows = null;
+        try {
+          const { data: remoteRow, error: remoteErr } = await withTimeout(
+            supabase
+              .from('planning_assignments')
+              .select('assignments')
+              .eq('fecha', targetFecha)
+              .maybeSingle(),
+            6000
+          );
+          if (!remoteErr && Array.isArray(remoteRow?.assignments)) {
+            cloudRows = remoteRow.assignments;
+          }
+        } catch (e) {}
+
+        const baseRows = Array.isArray(cloudRows)
+          ? cloudRows
+          : (Array.isArray(nextAssignments[targetFecha]) ? nextAssignments[targetFecha] : []);
+        const currentRows = [...baseRows];
+
+        routesForDate.forEach((sr) => {
+          const rutaClean = String(sr.ruta).trim();
+          const existingIdx = currentRows.findIndex(r => String(r.ruta).trim() === rutaClean);
+
+          if (existingIdx >= 0) {
+            // La ruta ya existía: consolidar paradas nuevas preservando tripulación y camión asignados
+            const old = currentRows[existingIdx];
+            const oldParadas = old.paradas || [];
+            const existingDestinos = new Set(oldParadas.map(p => (p.destino || '').trim().toUpperCase()));
+
+            // Agregar paradas nuevas que no estaban
+            const newParadas = (sr.paradas || []).filter(p => !existingDestinos.has((p.destino || '').trim().toUpperCase()));
+            const mergedParadas = [...oldParadas, ...newParadas];
+
+            const distinctDestinos = new Set(mergedParadas.map(p => (p.destino || '').trim().toUpperCase()));
+            const totalVolumen = mergedParadas.reduce((a, b) => a + (parseFloat(b.volumen) || 0), 0);
+            const totalPeso = mergedParadas.reduce((a, b) => a + (parseFloat(b.peso) || 0), 0);
+            const totalCajas = mergedParadas.reduce((a, b) => a + (parseInt(b.cantCJ, 10) || 0), 0);
+
+            currentRows[existingIdx] = {
+              ...old,
+              locales: distinctDestinos.size || 1,
+              m3: Number(totalVolumen.toFixed(4)),
+              peso: Number(totalPeso.toFixed(2)),
+              cantCJ: totalCajas,
+              referencia: old.referencia ? `${old.referencia} | Especial` : 'Ruta Especial (Destinos Nuevos)',
+              paradas: mergedParadas,
+              isSpecialRoute: true
+            };
+            totalUpdated++;
+          } else {
+            // Nueva ruta especial: crear registro listo para asignar en Disponibilización
+            const newAssignmentRow = {
+              id: `disp-${targetFecha}-${rutaClean}-${Date.now()}-${sr.idx}-${Math.random().toString(36).substring(2, 6)}`,
+              fecha: targetFecha,
+              conductor_name: '',
+              conductor_rut: '',
+              aux1_name: '',
+              aux1_rut: '',
+              aux2_name: '',
+              aux2_rut: '',
+              camion: '',
+              tipo_equipo: '',
+              rampla: '',
+              n_vuelta: '',
+              tipo_servicio: 'Distribución',
+              ruta: rutaClean,
+              cliente: sr.nombreRuta || `Ruta ${rutaClean}`,
+              transportista: sr.transportista || '',
+              referencia: 'Ruta Especial',
+              locales: sr.recuentoDestino || (new Set((sr.paradas || []).map(p => p.destino)).size) || 1,
+              m3: Number(parseFloat(sr.sumaVolumen || 0).toFixed(4)),
+              peso: Number(parseFloat(sr.sumaPeso || 0).toFixed(2)),
+              cantCJ: parseInt(sr.sumaCantCJ || 0, 10),
+              isSpecialRoute: true,
+              paradas: sr.paradas || []
+            };
+            currentRows.push(newAssignmentRow);
+            totalAdded++;
+          }
+        });
+
+        nextAssignments[targetFecha] = currentRows;
+        latestSynced = syncHistoryAndSavedForDate({ ...get(), ...latestSynced }, targetFecha, currentRows);
+
+        let dbOk = await persistAssignmentsToDb(targetFecha, currentRows, true);
+        if (!dbOk) {
+          await new Promise(resolve => setTimeout(resolve, 800));
+          dbOk = await persistAssignmentsToDb(targetFecha, currentRows, false);
+        }
+        if (!dbOk) {
+          allCloudOk = false;
+        }
       }
-      routesByDate.get(effFecha).push({ ...sr, idx });
-    });
 
-    let totalAdded = 0;
-    let totalUpdated = 0;
+      await persistAssignments(nextAssignments);
 
-    for (const [targetFecha, routesForDate] of routesByDate.entries()) {
-      if (!nextAssignments[targetFecha]) {
-        nextAssignments[targetFecha] = [];
-      }
-      const currentRows = [...nextAssignments[targetFecha]];
-
-      routesForDate.forEach((sr) => {
-        const rutaClean = String(sr.ruta).trim();
-        const existingIdx = currentRows.findIndex(r => String(r.ruta).trim() === rutaClean);
-
-        if (existingIdx >= 0) {
-          // La ruta ya existía: consolidar paradas nuevas preservando tripulación y camión asignados
-          const old = currentRows[existingIdx];
-          const oldParadas = old.paradas || [];
-          const existingDestinos = new Set(oldParadas.map(p => (p.destino || '').trim().toUpperCase()));
-
-          // Agregar paradas nuevas que no estaban
-          const newParadas = (sr.paradas || []).filter(p => !existingDestinos.has((p.destino || '').trim().toUpperCase()));
-          const mergedParadas = [...oldParadas, ...newParadas];
-
-          const distinctDestinos = new Set(mergedParadas.map(p => (p.destino || '').trim().toUpperCase()));
-          const totalVolumen = mergedParadas.reduce((a, b) => a + (parseFloat(b.volumen) || 0), 0);
-          const totalPeso = mergedParadas.reduce((a, b) => a + (parseFloat(b.peso) || 0), 0);
-          const totalCajas = mergedParadas.reduce((a, b) => a + (parseInt(b.cantCJ, 10) || 0), 0);
-
-          currentRows[existingIdx] = {
-            ...old,
-            locales: distinctDestinos.size || 1,
-            m3: Number(totalVolumen.toFixed(4)),
-            peso: Number(totalPeso.toFixed(2)),
-            cantCJ: totalCajas,
-            referencia: old.referencia ? `${old.referencia} | Especial` : 'Ruta Especial (Destinos Nuevos)',
-            paradas: mergedParadas,
-            isSpecialRoute: true
-          };
-          totalUpdated++;
+      // Sincronizar también con transformedRoutes para que aparezcan en Ruteo
+      const nextTransformed = [...transformedRoutes];
+      specialRoutes.forEach(sr => {
+        const idx = nextTransformed.findIndex(r => String(r.ruta).trim() === String(sr.ruta).trim());
+        if (idx >= 0) {
+          nextTransformed[idx] = { ...nextTransformed[idx], ...sr, isSpecialRoute: true };
         } else {
-          // Nueva ruta especial: crear registro listo para asignar en Disponibilización
-          const newAssignmentRow = {
-            id: `disp-${targetFecha}-${rutaClean}-${Date.now()}-${sr.idx}-${Math.random().toString(36).substring(2, 6)}`,
-            fecha: targetFecha,
-            conductor_name: '',
-            conductor_rut: '',
-            aux1_name: '',
-            aux1_rut: '',
-            aux2_name: '',
-            aux2_rut: '',
-            camion: '',
-            tipo_equipo: '',
-            rampla: '',
-            n_vuelta: '',
-            tipo_servicio: 'Distribución',
-            ruta: rutaClean,
-            cliente: sr.nombreRuta || `Ruta ${rutaClean}`,
-            transportista: sr.transportista || '',
-            referencia: 'Ruta Especial',
-            locales: sr.recuentoDestino || (new Set((sr.paradas || []).map(p => p.destino)).size) || 1,
-            m3: Number(parseFloat(sr.sumaVolumen || 0).toFixed(4)),
-            peso: Number(parseFloat(sr.sumaPeso || 0).toFixed(2)),
-            cantCJ: parseInt(sr.sumaCantCJ || 0, 10),
-            isSpecialRoute: true,
-            paradas: sr.paradas || []
-          };
-          currentRows.push(newAssignmentRow);
-          totalAdded++;
+          nextTransformed.push({ ...sr, isSpecialRoute: true });
         }
       });
 
-      nextAssignments[targetFecha] = currentRows;
-      syncHistoryAndSavedForDate(get(), targetFecha, currentRows);
-      await persistAssignmentsToDb(targetFecha, currentRows);
-    }
+      set({
+        transmittedAssignments: nextAssignments,
+        transformedRoutes: nextTransformed,
+        ...latestSynced,
+        cloudSyncStatus: allCloudOk ? 'synced' : 'error',
+        ...(allCloudOk ? { lastCloudSync: new Date().toISOString() } : {})
+      });
 
-    await persistAssignments(nextAssignments);
-
-    // Sincronizar también con transformedRoutes para que aparezcan en Ruteo
-    const nextTransformed = [...transformedRoutes];
-    specialRoutes.forEach(sr => {
-      const idx = nextTransformed.findIndex(r => String(r.ruta).trim() === String(sr.ruta).trim());
-      if (idx >= 0) {
-        nextTransformed[idx] = { ...nextTransformed[idx], ...sr, isSpecialRoute: true };
-      } else {
-        nextTransformed.push({ ...sr, isSpecialRoute: true });
+      if (!allCloudOk) {
+        toast.warning('Las rutas especiales se guardaron localmente, pero falló la sincronización con la nube para otros computadores. Intenta nuevamente.');
+        return false;
       }
-    });
-    set({ transformedRoutes: nextTransformed });
 
-    toast.success(`${specialRoutes.length} ruta(s) especial(es) transmitida(s) a Disponibilización (${totalAdded} nuevas, ${totalUpdated} consolidadas)`);
-    return true;
+      toast.success(`${specialRoutes.length} ruta(s) especial(es) transmitida(s) a Disponibilización (${totalAdded} nuevas, ${totalUpdated} consolidadas)`);
+      return true;
+    } catch (err) {
+      console.error('Error en transmitSpecialRoutes:', err);
+      set({ cloudSyncStatus: 'error' });
+      toast.error('Error al transmitir rutas especiales a la nube.');
+      return false;
+    }
   },
 
   // GUARDAR DISPONIBILIZACIÓN: Transmite devuelta al sub-menú "Ruteo" y a "Envío de rutas", actualiza baseline y guarda en histórico

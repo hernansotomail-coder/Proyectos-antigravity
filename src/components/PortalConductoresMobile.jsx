@@ -1,8 +1,8 @@
 import React, { useState, useMemo } from 'react';
-import { Calendar, LogOut, RefreshCw, Truck, User, AlertCircle } from 'lucide-react';
+import { Calendar, LogOut, RefreshCw, Truck, User, AlertCircle, X } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
-const CACHE_PREFIX = 'kl_portal_mobile_v3_';
+const CACHE_PREFIX = 'kl_portal_mobile_v4_';
 
 const ESTADOS_JUSTIFICADOS_SIN_RUTAS = new Set([
   'licencia',
@@ -288,8 +288,10 @@ export default function PortalConductoresMobile() {
   const [worker, setWorker] = useState(null);
   const [routes, setRoutes] = useState([]);
   const [ausentismoDias, setAusentismoDias] = useState(0);
+  const [ausentismoDatesIso, setAusentismoDatesIso] = useState([]);
   const [justifiedDatesIso, setJustifiedDatesIso] = useState([]);
   const [selectedDateIso, setSelectedDateIso] = useState('');
+  const [detailPopupType, setDetailPopupType] = useState(null); // null | 'ausentismo' | 'sin_rutas'
 
   const fetchPortalData = async (rutRaw, forceRefresh = false) => {
     const rutClean = normalizarRut(rutRaw);
@@ -310,6 +312,7 @@ export default function PortalConductoresMobile() {
             setWorker(parsed.worker);
             setRoutes(parsed.routes);
             setAusentismoDias(parsed.ausentismoDias || 0);
+            setAusentismoDatesIso(Array.isArray(parsed.ausentismoDatesIso) ? parsed.ausentismoDatesIso : []);
             setJustifiedDatesIso(Array.isArray(parsed.justifiedDatesIso) ? parsed.justifiedDatesIso : []);
             return;
           }
@@ -356,11 +359,15 @@ export default function PortalConductoresMobile() {
 
       if (attErr) throw attErr;
       let absCount = 0;
+      const absDates = [];
       const justDates = [];
       (attRows || []).forEach(row => {
         const stNorm = normalizarTexto(row?.service_type);
         if (stNorm === 'ausente') {
           absCount += 1;
+          if (row?.date) {
+            absDates.push(String(row.date).slice(0, 10));
+          }
         }
         if (ESTADOS_JUSTIFICADOS_SIN_RUTAS.has(stNorm) && row?.date) {
           justDates.push(String(row.date).slice(0, 10));
@@ -413,6 +420,7 @@ export default function PortalConductoresMobile() {
       setWorker(workerProfile);
       setRoutes(workerRoutes);
       setAusentismoDias(absCount);
+      setAusentismoDatesIso(absDates);
       setJustifiedDatesIso(justDates);
 
       try {
@@ -420,6 +428,7 @@ export default function PortalConductoresMobile() {
           worker: workerProfile,
           routes: workerRoutes,
           ausentismoDias: absCount,
+          ausentismoDatesIso: absDates,
           justifiedDatesIso: justDates
         }));
       } catch (e) {}
@@ -440,19 +449,43 @@ export default function PortalConductoresMobile() {
     setWorker(null);
     setRoutes([]);
     setAusentismoDias(0);
+    setAusentismoDatesIso([]);
     setJustifiedDatesIso([]);
     setSelectedDateIso('');
+    setDetailPopupType(null);
     setErrorMsg('');
   };
 
   const totalViajes = useMemo(() => calcularViajes(routes), [routes]);
-  const diasSinRutas = useMemo(() => {
+  const diasSinRutasList = useMemo(() => {
     const diasConViajes = new Set(routes.map(r => r.fecha));
     const justSet = new Set(justifiedDatesIso);
-    return periodo.datesInfo.filter(
-      d => !d.isSunday && !justSet.has(d.iso) && !diasConViajes.has(d.dmy)
-    ).length;
+    return periodo.datesInfo
+      .filter(d => !d.isSunday && !justSet.has(d.iso) && !diasConViajes.has(d.dmy))
+      .map(d => ({
+        iso: d.iso,
+        dmy: d.dmy,
+        diaSemana: getDiaSemanaDmy(d.dmy)
+      }))
+      .sort((a, b) => b.iso.localeCompare(a.iso));
   }, [routes, justifiedDatesIso, periodo.datesInfo]);
+
+  const diasSinRutas = diasSinRutasList.length;
+
+  const ausentismoDatesList = useMemo(() => {
+    return Array.from(new Set(ausentismoDatesIso))
+      .filter(Boolean)
+      .map(iso => {
+        const [y, m, d] = iso.split('-');
+        const dmy = `${d}-${m}-${y}`;
+        return {
+          iso,
+          dmy,
+          diaSemana: getDiaSemanaDmy(dmy)
+        };
+      })
+      .sort((a, b) => b.iso.localeCompare(a.iso));
+  }, [ausentismoDatesIso]);
 
   const filteredRoutes = useMemo(() => {
     if (!selectedDateIso) return routes;
@@ -603,16 +636,42 @@ export default function PortalConductoresMobile() {
               <div className="text-[11px] font-semibold text-slate-700">Viajes</div>
               <div className="text-[10px] text-slate-500">N° Vuelta/día</div>
             </div>
-            <div className="p-2 rounded-xl bg-amber-50/70 border border-amber-200 text-center">
+            <button
+              type="button"
+              onClick={() => ausentismoDias > 0 && setDetailPopupType('ausentismo')}
+              disabled={ausentismoDias === 0}
+              className={`p-2 rounded-xl bg-amber-50/70 border border-amber-200 text-center transition-all ${
+                ausentismoDias > 0
+                  ? 'cursor-pointer hover:bg-amber-100/80 hover:border-amber-300 active:scale-[0.98]'
+                  : 'cursor-default'
+              }`}
+            >
               <div className="text-base font-bold text-amber-700">{ausentismoDias}</div>
-              <div className="text-[11px] font-semibold text-amber-900">Ausentismo</div>
-              <div className="text-[10px] text-amber-700">Ausente</div>
-            </div>
-            <div className="p-2 rounded-xl bg-slate-50 border border-slate-200 text-center">
+              <div className={`text-[11px] font-semibold text-amber-900 ${ausentismoDias > 0 ? 'underline decoration-amber-400 underline-offset-2' : ''}`}>
+                Ausentismo
+              </div>
+              <div className="text-[10px] text-amber-700">
+                {ausentismoDias > 0 ? 'Ver días' : 'Ausente'}
+              </div>
+            </button>
+            <button
+              type="button"
+              onClick={() => diasSinRutas > 0 && setDetailPopupType('sin_rutas')}
+              disabled={diasSinRutas === 0}
+              className={`p-2 rounded-xl bg-slate-50 border border-slate-200 text-center transition-all ${
+                diasSinRutas > 0
+                  ? 'cursor-pointer hover:bg-slate-100 hover:border-slate-300 active:scale-[0.98]'
+                  : 'cursor-default'
+              }`}
+            >
               <div className="text-base font-bold text-slate-600">{diasSinRutas}</div>
-              <div className="text-[11px] font-semibold text-slate-700">Sin rutas</div>
-              <div className="text-[10px] text-slate-500">De {periodo.diasSinDomingos} días</div>
-            </div>
+              <div className={`text-[11px] font-semibold text-slate-700 ${diasSinRutas > 0 ? 'underline decoration-slate-400 underline-offset-2' : ''}`}>
+                Sin rutas
+              </div>
+              <div className="text-[10px] text-slate-500">
+                {diasSinRutas > 0 ? `Ver días (${periodo.diasSinDomingos}d)` : `De ${periodo.diasSinDomingos} días`}
+              </div>
+            </button>
           </div>
         </div>
 
@@ -698,6 +757,69 @@ export default function PortalConductoresMobile() {
           )}
         </div>
       </div>
+
+      {/* Pop-up de detalle de días (Ausentismo / Sin rutas) */}
+      {detailPopupType && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[1px] flex items-center justify-center p-4"
+          onClick={() => setDetailPopupType(null)}
+        >
+          <div
+            className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={`px-4 py-3 border-b flex items-center justify-between ${
+              detailPopupType === 'ausentismo'
+                ? 'bg-amber-50 border-amber-200 text-amber-900'
+                : 'bg-slate-50 border-slate-200 text-slate-900'
+            }`}>
+              <div>
+                <h2 className="text-sm font-bold">
+                  {detailPopupType === 'ausentismo' ? 'Días de Ausentismo' : 'Días Sin Rutas'}
+                </h2>
+                <p className="text-[11px] opacity-80">{periodo.label}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailPopupType(null)}
+                className="p-1.5 rounded-lg hover:bg-black/5 cursor-pointer"
+                aria-label="Cerrar"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="max-h-72 overflow-y-auto p-3 space-y-1.5">
+              {(detailPopupType === 'ausentismo' ? ausentismoDatesList : diasSinRutasList).map((item) => (
+                <div
+                  key={item.iso}
+                  className={`flex items-center justify-between px-3 py-2 rounded-xl border text-xs ${
+                    detailPopupType === 'ausentismo'
+                      ? 'bg-amber-50/50 border-amber-200/80 text-amber-950'
+                      : 'bg-slate-50 border-slate-200 text-slate-800'
+                  }`}
+                >
+                  <span className="font-semibold">{item.diaSemana}</span>
+                  <span className="font-mono font-bold">{item.dmy}</span>
+                </div>
+              ))}
+            </div>
+
+            <div className="px-4 py-2.5 border-t border-slate-100 bg-slate-50 flex items-center justify-between">
+              <span className="text-[11px] font-semibold text-slate-500">
+                Total: {detailPopupType === 'ausentismo' ? ausentismoDias : diasSinRutas} día(s)
+              </span>
+              <button
+                type="button"
+                onClick={() => setDetailPopupType(null)}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 text-white hover:bg-slate-800 cursor-pointer"
+              >
+                Cerrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
