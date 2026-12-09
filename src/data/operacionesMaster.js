@@ -9322,10 +9322,11 @@ export function getAllOperationsForRoute(r) {
     return Array.from(ops);
   }
 
-  // 1d. Rutas 3800 a 3870 y 8200 a 8210 siempre "Grupo copec"
-  if (isGrupoCopecRoute(rawRuta)) {
+  // 1d. Rutas 3800 a 3870 y 8200 a 8210 siempre incluyen "Grupo copec"
+  // y además se desglosan sus clientes individuales por parada/transportista/destino para filtros en Ruteo
+  const isGrupoCopec = isGrupoCopecRoute(rawRuta);
+  if (isGrupoCopec) {
     ops.add('Grupo copec');
-    return Array.from(ops);
   }
 
   // 2. Si tiene paradas con transportista (ej: MULTIRUTA 56XX o rutas con desglose por parada), extraer las operaciones de sus paradas
@@ -9337,8 +9338,8 @@ export function getAllOperationsForRoute(r) {
         const resolved = resolveOperationByTransportistaAndOwner({
           transportista: pTransp,
           owner: pOwner,
-          ruta: rawRuta,
-          fallbackName: p.cliente || r.cliente || r.nombreRuta || '',
+          ruta: isGrupoCopec ? '' : rawRuta,
+          fallbackName: isGrupoCopec ? (p.cliente || '') : (p.cliente || r.cliente || r.nombreRuta || ''),
           destino: p.destino || ''
         });
         if (resolved) ops.add(canonicalizeOperation(resolved));
@@ -9349,10 +9350,31 @@ export function getAllOperationsForRoute(r) {
       if (p.cliente && !/MULTIRUTA/i.test(p.cliente)) {
         splitOperationNames(p.cliente).forEach(o => ops.add(o));
       }
+      if (isGrupoCopec && p.destino) {
+        const destUpper = String(p.destino).toUpperCase();
+        if (destUpper.includes('SBARRO')) ops.add('Sbarro');
+        else if (destUpper.includes('CARLS JR') || destUpper.includes('CARL JR') || destUpper.includes("CARL'S") || destUpper.includes('CARLS')) ops.add('Carls Jr');
+        else if (destUpper.includes('STREAT')) ops.add('Streat Burguer');
+        else if (destUpper.includes('JUAN VALDEZ')) ops.add('Juan Valdez');
+        else if (destUpper.includes('SUBWAY')) ops.add('Subway');
+        else if (destUpper.includes('OXXO')) ops.add('Oxxo');
+        else if (destUpper.includes('PEDIDOS YA')) ops.add('Pedidos Ya');
+        else if (destUpper.includes('PANSTAR')) ops.add('Panstars');
+        else if (destUpper.includes('CANTABRIA')) ops.add('Cantabria');
+        else if (destUpper.includes('KEYFOOD')) ops.add('Keyfoods');
+        else if (destUpper.includes('CENTROS REMOTOS')) ops.add('Newrest Centros Remotos');
+        else if (destUpper.includes('NEWREST')) ops.add('Newrest ByI');
+        else if (destUpper.includes('SPID')) ops.add('SPID');
+        else if (destUpper.includes('SODEXO')) ops.add('SODEXO');
+        else if (destUpper.includes('NUTRISCO')) ops.add('Nutrisco');
+        else if (destUpper.includes('SEA GARDEN')) ops.add('Sea Garden');
+        else if (destUpper.includes('GOLFO')) ops.add('El Golfo');
+        else if (/SHELL|PRONTO|EXPRESS|ASTOP|COPEC|ENEX|UPA|UPITA/.test(destUpper)) ops.add('PETROLERAS');
+      }
     });
   }
 
-  if (ops.size > 0) {
+  if (!isGrupoCopec && ops.size > 0) {
     return Array.from(ops);
   }
 
@@ -9362,13 +9384,13 @@ export function getAllOperationsForRoute(r) {
     const resolved = resolveOperationByTransportistaAndOwner({
       transportista: code,
       owner: r.owner || '',
-      ruta: rawRuta,
-      fallbackName: r.cliente || r.nombreRuta || ''
+      ruta: isGrupoCopec ? '' : rawRuta,
+      fallbackName: isGrupoCopec ? '' : (r.cliente || r.nombreRuta || '')
     });
     if (resolved) ops.add(canonicalizeOperation(resolved));
   });
 
-  if (ops.size > 0) {
+  if (isGrupoCopec || ops.size > 0) {
     return Array.from(ops);
   }
 

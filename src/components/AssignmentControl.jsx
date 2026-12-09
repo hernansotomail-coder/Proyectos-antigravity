@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   Filter, Search, RefreshCw, User, Users, Truck, MapPin, 
@@ -295,6 +295,58 @@ const getTruckDocumentHealth = (truck) => {
   return { worst, alertDocs, docs };
 };
 
+// Parsea "Carga/Peso" de Gestión Flota a kilogramos numéricos.
+// Si no tiene dato o está vacío / <= 0, retorna null (sin alerta).
+const parseTruckPayloadKg = (rawPayload) => {
+  if (rawPayload === null || rawPayload === undefined) return null;
+  if (typeof rawPayload === 'number') {
+    return Number.isFinite(rawPayload) && rawPayload > 0 ? rawPayload : null;
+  }
+  const str = String(rawPayload).trim().toLowerCase();
+  if (!str || str === '-' || str === 's/i' || str === 'n/a' || str === 'sin dato') return null;
+
+  const isTon = /\b(t|tn|ton|tons|tonelada|toneladas)\b/i.test(str) || /\d\s*t$/i.test(str);
+  const numMatch = str.match(/[\d.,]+/);
+  if (!numMatch) return null;
+
+  let numStr = numMatch[0];
+  if (numStr.includes('.') && numStr.includes(',')) {
+    if (numStr.lastIndexOf(',') > numStr.lastIndexOf('.')) {
+      numStr = numStr.replace(/\./g, '').replace(',', '.');
+    } else {
+      numStr = numStr.replace(/,/g, '');
+    }
+  } else if (numStr.includes('.')) {
+    if (/^\d{1,3}(\.\d{3})+$/.test(numStr) && !isTon) {
+      numStr = numStr.replace(/\./g, '');
+    }
+  } else if (numStr.includes(',')) {
+    if (/^\d{1,3}(,\d{3})+$/.test(numStr) && numStr.split(',').length > 2) {
+      numStr = numStr.replace(/,/g, '');
+    } else {
+      numStr = numStr.replace(',', '.');
+    }
+  }
+
+  const parsed = parseFloat(numStr);
+  if (!Number.isFinite(parsed) || parsed <= 0) return null;
+  return isTon ? parsed * 1000 : parsed;
+};
+
+// Parsea el peso numérico (kg) de una fila de ruta
+const parseRowWeightKg = (val) => {
+  if (val === null || val === undefined || val === '') return 0;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  const cleaned = String(val).replace(',', '.').replace(/[^\d.-]/g, '');
+  const n = parseFloat(cleaned);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+const formatKgDisplay = (kg) => {
+  if (!Number.isFinite(kg)) return '0';
+  return kg.toLocaleString('es-CL', { maximumFractionDigits: 1 });
+};
+
 export default function AssignmentControl() {
   const navigate = useNavigate();
   const { user } = useAuthStore();
@@ -579,6 +631,17 @@ export default function AssignmentControl() {
     condition: ''
   });
 
+  // Pop-up modal de advertencia cuando las rutas asignadas exceden el peso máximo (Carga/Peso) del camión
+  const [warningWeightModal, setWarningWeightModal] = useState({
+    isOpen: false,
+    truck: null,
+    targetIds: [],
+    maxPayloadKg: 0,
+    totalWeightKg: 0,
+    vueltaLabel: '1',
+    routesDetail: []
+  });
+
   // Modal de Servicios Extras (Requisito 5)
   const [isExtraServicesModalOpen, setIsExtraServicesModalOpen] = useState(false);
   const [extraServiceRows, setExtraServiceRows] = useState([
@@ -771,6 +834,37 @@ export default function AssignmentControl() {
     return result;
   }, [assignmentsForDate]);
 
+  // Mapa de pesos desde Ruteo (savedRuteoByDate) por código de ruta para el día activo
+  const ruteoPesoByRuta = useMemo(() => {
+    const map = {};
+    const ruteoRows = savedRuteoByDate?.[activeDate] || [];
+    ruteoRows.forEach(r => {
+      const key = String(r.ruta || '').trim();
+      if (!key) return;
+      const w = parseRowWeightKg(r.sumaPeso);
+      if (w > 0) map[key] = w;
+    });
+    return map;
+  }, [savedRuteoByDate, activeDate]);
+
+  const getRowWeightKg = useCallback((row) => {
+    if (!row) return 0;
+    const direct = parseRowWeightKg(row.peso);
+    if (direct > 0) return direct;
+    const rutaKey = String(row.ruta || '').trim();
+    return ruteoPesoByRuta[rutaKey] || 0;
+  }, [ruteoPesoByRuta]);
+
+  const isRowAssignedToTruck = useCallback((row, truck) => {
+    if (!row?.camion || !truck) return false;
+    const identifier = truck.internal_number ? `${truck.internal_number} (${truck.plate})` : truck.plate;
+    const rowCam = String(row.camion).trim();
+    if (identifier && rowCam === identifier) return true;
+    if (truck.plate && rowCam.includes(truck.plate)) return true;
+    if (truck.internal_number && rowCam === truck.internal_number) return true;
+    return false;
+  }, []);
+
   // Dotación activa filtrada y clasificada con Asistencia (Requisito 2)
   const { conductores, auxiliares } = useMemo(() => {
     const activeStaff = (staffList || []).filter(s => {
@@ -852,13 +946,30 @@ export default function AssignmentControl() {
         const vCount = viajesPorCamion[identifier] || viajesPorCamion[t.plate] || viajesPorCamion[t.internal_number] || 0;
         const health = getTruckDocumentHealth(t);
         const isBlocked = isTruckStatusBlocked(t);
+        const maxPayloadKg = parseTruckPayloadKg(t.payload);
+
+        // Calcular peso acumulado asignado por vuelta en el día activo
+        const weightByVuelta = {};
+        assignmentsForDate.forEach(a => {
+          if (isRowAssignedToTruck(a, t)) {
+            const vKey = String(a.n_vuelta || '').trim() || '1';
+            weightByVuelta[vKey] = (weightByVuelta[vKey] || 0) + getRowWeightKg(a);
+          }
+        });
+        const vueltaWeights = Object.values(weightByVuelta);
+        const maxAssignedVueltaWeight = vueltaWeights.length > 0 ? Math.max(...vueltaWeights) : 0;
+        const isOverweight = maxPayloadKg !== null && maxAssignedVueltaWeight > maxPayloadKg;
+
         return {
           ...t,
           identifier,
           viajes: vCount,
           health,
           isBlocked,
-          blockReason: isBlocked ? (t.status || 'Bloqueado') : null
+          blockReason: isBlocked ? (t.status || 'Bloqueado') : null,
+          maxPayloadKg,
+          maxAssignedVueltaWeight: Number(maxAssignedVueltaWeight.toFixed(1)),
+          isOverweight
         };
       });
 
@@ -905,7 +1016,7 @@ export default function AssignmentControl() {
       tractosList: tractos.sort(sortByViajes),
       semirremolquesList: semis.sort(sortByViajes)
     };
-  }, [fleetList, sortTrucksAsc, truckSearch, viajesPorCamion, truckDocFilter, truckTipoFilter]);
+  }, [fleetList, sortTrucksAsc, truckSearch, viajesPorCamion, truckDocFilter, truckTipoFilter, assignmentsForDate, getRowWeightKg, isRowAssignedToTruck]);
 
   // Filas filtradas de la matriz (Soporta filtro por focusedEntity - Requisito 4)
   const filteredAssignments = useMemo(() => {
@@ -1209,19 +1320,76 @@ export default function AssignmentControl() {
     handleRequestAssignStaff(staff, targetRole);
   };
 
-  // Helper para asignar Camión o Rampla
-  const handleAssignTruck = (truck) => {
+  // Solicitar asignación de Camión validando peso máximo (Carga/Peso) de Gestión Flota
+  const handleRequestAssignTruck = (truck, explicitTargetIds = null) => {
     if (!truck) return;
     if (isTruckStatusBlocked(truck)) {
       handleShowBlockedModal(truck);
       return;
     }
-    const targetIds = selectedRowIds.length > 0 ? selectedRowIds : [];
+    const targetIds = explicitTargetIds || (selectedRowIds.length > 0 ? selectedRowIds : []);
     if (targetIds.length === 0) {
       toast.warning('Marca las casillas de una o más filas en la tabla para asignar el vehículo.');
       return;
     }
+
+    const maxPayloadKg = parseTruckPayloadKg(truck.payload);
+    if (maxPayloadKg !== null && maxPayloadKg > 0) {
+      const targetSet = new Set(targetIds);
+      const targetRows = assignmentsForDate.filter(a => targetSet.has(a.id));
+      const vueltasToCheck = Array.from(
+        new Set(targetRows.map(r => String(r.n_vuelta || '').trim() || '1'))
+      );
+
+      for (const vKey of vueltasToCheck) {
+        const rowsInVuelta = assignmentsForDate.filter(a => {
+          const aVuelta = String(a.n_vuelta || '').trim() || '1';
+          if (aVuelta !== vKey) return false;
+          return targetSet.has(a.id) || isRowAssignedToTruck(a, truck);
+        });
+
+        const totalWeightKg = rowsInVuelta.reduce((acc, r) => acc + getRowWeightKg(r), 0);
+        if (totalWeightKg > maxPayloadKg) {
+          setWarningWeightModal({
+            isOpen: true,
+            truck,
+            targetIds,
+            maxPayloadKg,
+            totalWeightKg: Number(totalWeightKg.toFixed(1)),
+            vueltaLabel: vKey,
+            routesDetail: rowsInVuelta.map(r => ({
+              id: r.id,
+              ruta: r.ruta,
+              cliente: r.cliente || r.operacion || '',
+              peso: Number(getRowWeightKg(r).toFixed(1))
+            }))
+          });
+          return;
+        }
+      }
+    }
+
     assignTruckToRows(activeDate, targetIds, truck);
+  };
+
+  const confirmAssignTruckWithWeightWarning = () => {
+    if (warningWeightModal.truck && warningWeightModal.targetIds.length > 0) {
+      assignTruckToRows(activeDate, warningWeightModal.targetIds, warningWeightModal.truck);
+    }
+    setWarningWeightModal({
+      isOpen: false,
+      truck: null,
+      targetIds: [],
+      maxPayloadKg: 0,
+      totalWeightKg: 0,
+      vueltaLabel: '1',
+      routesDetail: []
+    });
+  };
+
+  // Helper para asignar Camión o Rampla
+  const handleAssignTruck = (truck) => {
+    handleRequestAssignTruck(truck);
   };
 
   const handleAssignRampla = (truck) => {
@@ -1473,7 +1641,7 @@ export default function AssignmentControl() {
         if (slot === 'rampla') {
           assignRamplaToRows(activeDate, targetIds, parsed.data);
         } else {
-          assignTruckToRows(activeDate, targetIds, parsed.data);
+          handleRequestAssignTruck(parsed.data, targetIds);
         }
       }
     } catch (err) {
@@ -3020,11 +3188,32 @@ export default function AssignmentControl() {
                     </button>
                   </div>
 
-                  <div className="text-[9px] text-slate-500 truncate flex items-center justify-between">
-                    <span>{truck.brand || 'Equipo'} • {truck.type || 'General'}</span>
-                    {isBlocked && (
-                      <span className="text-[8px] font-bold text-red-600 bg-red-50 px-1 rounded">
+                  <div className="text-[9px] text-slate-500 truncate flex items-center justify-between gap-1">
+                    <span className="truncate">{truck.brand || 'Equipo'} • {truck.type || 'General'}</span>
+                    {isBlocked ? (
+                      <span className="text-[8px] font-bold text-red-600 bg-red-50 px-1 rounded shrink-0">
                         NO DISPONIBLE
+                      </span>
+                    ) : (truck.maxPayloadKg !== null || truck.maxAssignedVueltaWeight > 0) && (
+                      <span
+                        className={`text-[8px] font-black px-1 py-0.2 rounded border shrink-0 ${
+                          truck.isOverweight
+                            ? 'bg-red-100 text-red-800 border-red-300'
+                            : truck.maxAssignedVueltaWeight > 0
+                              ? 'bg-blue-50 text-blue-700 border-blue-200'
+                              : 'bg-slate-100 text-slate-600 border-slate-200'
+                        }`}
+                        title={
+                          truck.maxPayloadKg !== null
+                            ? `Carga asignada (máx. vuelta): ${formatKgDisplay(truck.maxAssignedVueltaWeight)} kg / Capacidad: ${formatKgDisplay(truck.maxPayloadKg)} kg`
+                            : `Carga asignada: ${formatKgDisplay(truck.maxAssignedVueltaWeight)} kg`
+                        }
+                      >
+                        {truck.maxAssignedVueltaWeight > 0
+                          ? truck.maxPayloadKg !== null
+                            ? `${formatKgDisplay(truck.maxAssignedVueltaWeight)}/${formatKgDisplay(truck.maxPayloadKg)} kg`
+                            : `${formatKgDisplay(truck.maxAssignedVueltaWeight)} kg`
+                          : `Máx ${formatKgDisplay(truck.maxPayloadKg)} kg`}
                       </span>
                     )}
                   </div>
@@ -3625,6 +3814,97 @@ export default function AssignmentControl() {
                 className="bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-sm"
               >
                 Sí, asignar de todas formas
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* POP-UP MODAL DE ADVERTENCIA POR EXCESO DE PESO (Carga/Peso de Gestión Flota) */}
+      {warningWeightModal.isOpen && (
+        <div className="fixed inset-0 z-[9999] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-amber-300 max-w-md w-full p-6 animate-in fade-in zoom-in-95">
+            <div className="flex items-center gap-3 text-amber-600 mb-3">
+              <div className="w-11 h-11 rounded-2xl bg-amber-100 flex items-center justify-center shrink-0">
+                <AlertTriangle size={26} className="text-amber-600" />
+              </div>
+              <div>
+                <h3 className="font-bold text-base text-slate-900 leading-tight">
+                  ¡Alerta de Exceso de Peso!
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Las rutas asignadas superan la capacidad máxima (Carga/Peso) del camión.
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 my-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-500">Camión:</span>
+                <span className="text-xs font-black text-slate-900 text-right">
+                  {warningWeightModal.truck?.internal_number
+                    ? `${warningWeightModal.truck.internal_number} (${warningWeightModal.truck.plate})`
+                    : warningWeightModal.truck?.plate}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-500">Peso máx. soportado (Flota):</span>
+                <span className="text-xs font-bold text-slate-800">
+                  {formatKgDisplay(warningWeightModal.maxPayloadKg)} kg
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-500">Peso total rutas (Vuelta {warningWeightModal.vueltaLabel}):</span>
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-black bg-red-100 text-red-800 border border-red-300">
+                  {formatKgDisplay(warningWeightModal.totalWeightKg)} kg
+                </span>
+              </div>
+              <div className="flex items-center justify-between pt-1 border-t border-slate-200">
+                <span className="text-xs font-semibold text-slate-500">Exceso:</span>
+                <span className="text-xs font-black text-red-600">
+                  +{formatKgDisplay(warningWeightModal.totalWeightKg - warningWeightModal.maxPayloadKg)} kg
+                </span>
+              </div>
+              {warningWeightModal.routesDetail?.length > 0 && (
+                <div className="pt-2 border-t border-slate-200 max-h-28 overflow-y-auto space-y-1">
+                  <div className="text-[10px] font-bold text-slate-500 uppercase">Detalle de rutas en el viaje:</div>
+                  {warningWeightModal.routesDetail.map((rd, idx) => (
+                    <div key={rd.id || idx} className="flex items-center justify-between text-[11px] text-slate-700">
+                      <span className="truncate pr-2">
+                        <strong>Ruta {rd.ruta}</strong> {rd.cliente ? `(${rd.cliente})` : ''}
+                      </span>
+                      <span className="font-mono font-bold shrink-0">{formatKgDisplay(rd.peso)} kg</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <p className="text-xs text-slate-600 mb-5 leading-relaxed">
+              ¿Confirma que desea ocupar el camión de todas formas superando su límite de carga permitido?
+            </p>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <Button 
+                variant="outline" 
+                onClick={() => setWarningWeightModal({
+                  isOpen: false,
+                  truck: null,
+                  targetIds: [],
+                  maxPayloadKg: 0,
+                  totalWeightKg: 0,
+                  vueltaLabel: '1',
+                  routesDetail: []
+                })}
+                className="text-xs"
+              >
+                Cancelar
+              </Button>
+              <Button 
+                onClick={confirmAssignTruckWithWeightWarning}
+                className="bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shadow-sm"
+              >
+                Sí, ocupar camión de todas formas
               </Button>
             </div>
           </div>
