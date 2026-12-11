@@ -1416,8 +1416,8 @@ export default function AssignmentControl() {
     const source = preselectedRow || assignmentsForDate[0] || null;
     if (source) {
       setAperturarSourceId(source.id);
-      setAperturarNewRouteNumber(`${source.ruta}-B`);
-      setAperturarNewRouteName(`${source.cliente || `Ruta ${source.ruta}`} (Aperturada)`);
+      setAperturarNewRouteNumber(`${source.ruta}`);
+      setAperturarNewRouteName(source.cliente || `Ruta ${source.ruta}`);
       setAperturarNewTransportista(source.transportista || '');
       setAperturarSelectedParadaIds([]);
       setAperturarFilterAmbiente('TODOS');
@@ -1435,6 +1435,36 @@ export default function AssignmentControl() {
   const currentAperturarSource = useMemo(() => {
     return assignmentsForDate.find(r => r.id === aperturarSourceId) || assignmentsForDate[0] || null;
   }, [assignmentsForDate, aperturarSourceId]);
+
+  // Sincronizar automáticamente Nueva Numeración (-ambiente), Cliente y Transportista por defecto
+  useEffect(() => {
+    if (!isAperturarModalOpen || !currentAperturarSource) return;
+    const paradas = currentAperturarSource.paradas || [];
+    const selectedParadas = paradas.filter((p, idx) => {
+      const pId = p.id || `${currentAperturarSource.ruta}-${idx}`;
+      return aperturarSelectedParadaIds.includes(pId);
+    });
+    const ambienteOrder = ['S', 'R', 'C'];
+    const foundAmbientes = Array.from(
+      new Set(
+        selectedParadas
+          .map(p => String(p.ambiente || '').trim().toUpperCase())
+          .filter(Boolean)
+      )
+    ).sort((a, b) => {
+      const ia = ambienteOrder.indexOf(a);
+      const ib = ambienteOrder.indexOf(b);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return a.localeCompare(b);
+    });
+
+    const suffix = foundAmbientes.length > 0 ? `-${foundAmbientes.join('/')}` : '';
+    setAperturarNewRouteNumber(`${currentAperturarSource.ruta}${suffix}`);
+    setAperturarNewRouteName(currentAperturarSource.cliente || `Ruta ${currentAperturarSource.ruta}`);
+    setAperturarNewTransportista(currentAperturarSource.transportista || '');
+  }, [isAperturarModalOpen, currentAperturarSource, aperturarSelectedParadaIds]);
 
   const toggleSelectAperturarParada = (paradaId) => {
     setAperturarSelectedParadaIds(prev => 
@@ -1855,34 +1885,32 @@ export default function AssignmentControl() {
       {/* 1. BARRA SUPERIOR DE CONTROL */}
       <header className="bg-white rounded-xl shadow-sm border border-slate-200 p-2.5 flex flex-col gap-2 shrink-0">
         
-        {/* Fila Superior: Controles a la izquierda y Botones de acción al extremo derecho */}
+        {/* Fila Superior: Controles a la izquierda, KPIs centrados y Botones de acción a la derecha */}
         <div className="flex flex-wrap items-center justify-between gap-2 w-full">
-          {/* Controles: Fecha a disponibilizar + Filtros Rápidos */}
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Selector "Fecha a disponibilizar" */}
-            <div className="flex items-center gap-2 bg-blue-50 border border-blue-200 px-2.5 py-1 rounded-xl">
-              <Calendar size={16} className="text-blue-600 shrink-0" />
-              <div className="flex flex-col">
-                <span className="text-[9px] font-bold text-blue-800 uppercase tracking-wide">
-                  Fecha a disponibilizar
-                </span>
-                <select 
-                  value={activeDate}
-                  onChange={e => setSelectedDisponibilizarDate(e.target.value)}
-                  className="text-xs font-black text-slate-800 bg-transparent focus:outline-none cursor-pointer"
-                >
-                  {availableDates.length > 0 ? (
-                    availableDates.map(d => (
-                      <option key={d} value={d}>{d}</option>
-                    ))
-                  ) : (
-                    <option value={activeDate}>{activeDate}</option>
-                  )}
-                </select>
-              </div>
+          {/* Izquierda: Fecha + Filtros */}
+          <div className="flex items-center gap-1.5 flex-wrap">
+            {/* Selector "Fecha" */}
+            <div className="flex items-center gap-1.5 bg-blue-50 border border-blue-200 px-2.5 h-7.5 rounded-lg">
+              <Calendar size={13} className="text-blue-600 shrink-0" />
+              <span className="text-xs font-bold text-blue-800 whitespace-nowrap">
+                Fecha:
+              </span>
+              <select 
+                value={activeDate}
+                onChange={e => setSelectedDisponibilizarDate(e.target.value)}
+                className="text-xs font-bold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
+              >
+                {availableDates.length > 0 ? (
+                  availableDates.map(d => (
+                    <option key={d} value={d}>{d}</option>
+                  ))
+                ) : (
+                  <option value={activeDate}>{activeDate}</option>
+                )}
+              </select>
             </div>
 
-            {/* Multi-Filtro Ruta (Requisito 2) */}
+            {/* Multi-Filtro Ruta */}
             <CompactMultiSelect 
               label="Ruta"
               options={availableRutas}
@@ -1917,7 +1945,24 @@ export default function AssignmentControl() {
               />
             </div>
 
-            {/* Etiquetas Locales y m³ al lado del buscador con mismo tamaño que botones */}
+            {(selectedRutas.length > 0 || selectedTransportistas.length > 0 || matrixFilterCliente || matrixFilterEstado !== 'Todos') && (
+              <button
+                onClick={() => {
+                  setSelectedRutas([]);
+                  setSelectedTransportistas([]);
+                  setMatrixFilterCliente('');
+                  setMatrixFilterEstado('Todos');
+                }}
+                className="text-xs text-red-600 hover:text-red-800 font-bold px-2 h-7.5 hover:bg-red-50 rounded-lg flex items-center"
+                title="Limpiar todos los filtros"
+              >
+                × Limpiar
+              </button>
+            )}
+          </div>
+
+          {/* Centro: Locales, m³, % Cubiertas y gráfico Propia / Ext */}
+          <div className="flex-1 flex items-center justify-center gap-1.5 flex-wrap">
             <span
               className="bg-indigo-50 text-indigo-700 border border-indigo-200/70 font-bold px-2.5 h-7.5 min-w-[84px] inline-flex items-center justify-center rounded-lg text-xs whitespace-nowrap shrink-0"
               title="Total de locales en rutas filtradas"
@@ -1936,7 +1981,7 @@ export default function AssignmentControl() {
               className="bg-slate-50 border border-slate-200 px-2.5 h-7.5 rounded-lg flex items-center gap-1.5 shrink-0 cursor-help"
               title={`Rutas cubiertas (con Conductor y Camión): ${routeCoverageStats.covered} de ${routeCoverageStats.total}`}
             >
-              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-tight">% Cubiertas</span>
+              <span className="text-xs font-bold text-slate-600 whitespace-nowrap">% Cubiertas</span>
               <span className={`text-xs font-black ${
                 routeCoverageStats.pct >= 100
                   ? 'text-emerald-700'
@@ -1950,13 +1995,13 @@ export default function AssignmentControl() {
 
             {/* Gráfico pequeño utilización dotación Propia vs Externa (%) */}
             <div
-              className="bg-slate-50 border border-slate-200 px-2 h-7.5 rounded-lg flex items-center gap-2 shrink-0 cursor-help"
+              className="bg-slate-50 border border-slate-200 px-2.5 h-7.5 rounded-lg flex items-center gap-2 shrink-0 cursor-help"
               title={`Utilización dotación: Propia ${occupancyStats.staffMix.propiaOccupied} (${occupancyStats.staffMix.propiaPct}%) · Externa ${occupancyStats.staffMix.externaOccupied} (${occupancyStats.staffMix.externaPct}%)`}
             >
-              <span className="text-[10px] font-bold text-slate-600 whitespace-nowrap">Propia / Ext</span>
-              <div className="w-32 h-5 rounded-md overflow-hidden flex bg-slate-200 text-[10px] font-bold text-white shadow-inner">
+              <span className="text-xs font-bold text-slate-600 whitespace-nowrap">Propia / Ext</span>
+              <div className="w-32 h-5 rounded-md overflow-hidden flex bg-slate-200 text-xs font-bold text-white shadow-inner">
                 {occupancyStats.staffMix.totalOccupied === 0 ? (
-                  <div className="w-full h-full flex items-center justify-center text-slate-500 text-[9px] font-semibold">
+                  <div className="w-full h-full flex items-center justify-center text-slate-500 text-xs font-semibold">
                     0% / 0%
                   </div>
                 ) : (
@@ -1966,7 +2011,7 @@ export default function AssignmentControl() {
                         style={{ width: `${occupancyStats.staffMix.propiaPct}%` }}
                         className="bg-blue-600 h-full flex items-center justify-center transition-all duration-300"
                       >
-                        {occupancyStats.staffMix.propiaPct >= 18 ? `${occupancyStats.staffMix.propiaPct}%` : ''}
+                        {occupancyStats.staffMix.propiaPct >= 22 ? `${occupancyStats.staffMix.propiaPct}%` : ''}
                       </div>
                     )}
                     {occupancyStats.staffMix.externaPct > 0 && (
@@ -1974,41 +2019,26 @@ export default function AssignmentControl() {
                         style={{ width: `${occupancyStats.staffMix.externaPct}%` }}
                         className="bg-amber-600 h-full flex items-center justify-center transition-all duration-300"
                       >
-                        {occupancyStats.staffMix.externaPct >= 18 ? `${occupancyStats.staffMix.externaPct}%` : ''}
+                        {occupancyStats.staffMix.externaPct >= 22 ? `${occupancyStats.staffMix.externaPct}%` : ''}
                       </div>
                     )}
                   </>
                 )}
               </div>
             </div>
-
-            {(selectedRutas.length > 0 || selectedTransportistas.length > 0 || matrixFilterCliente || matrixFilterEstado !== 'Todos') && (
-              <button
-                onClick={() => {
-                  setSelectedRutas([]);
-                  setSelectedTransportistas([]);
-                  setMatrixFilterCliente('');
-                  setMatrixFilterEstado('Todos');
-                }}
-                className="text-[10px] text-red-600 hover:text-red-800 font-bold px-1.5 py-1 hover:bg-red-50 rounded"
-                title="Limpiar todos los filtros"
-              >
-                × Limpiar
-              </button>
-            )}
           </div>
 
-          {/* Botones de acción al extremo derecho */}
-          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+          {/* Derecha: Botones de acción */}
+          <div className="flex items-center gap-1.5 shrink-0">
             {/* Indicador de estado Nube */}
             {cloudSyncStatus === 'synced' ? (
-              <span className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-800 text-[10px] font-bold shadow-2xs" title="Conectado y sincronizado en vivo con Supabase">
+              <span className="flex items-center gap-1.5 px-2.5 h-7.5 rounded-lg bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold shadow-2xs" title="Conectado y sincronizado en vivo con Supabase">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
                 Nube Conectada
               </span>
             ) : (cloudSyncStatus === 'syncing' || cloudSyncStatus === 'idle') ? (
-              <span className="flex items-center gap-1.5 px-2 py-1 rounded-lg bg-blue-50 border border-blue-300 text-blue-800 text-[10px] font-bold shadow-2xs" title="Consultando y sincronizando con la nube Supabase...">
-                <RefreshCw size={11} className="animate-spin text-blue-600" />
+              <span className="flex items-center gap-1.5 px-2.5 h-7.5 rounded-lg bg-blue-50 border border-blue-300 text-blue-800 text-xs font-bold shadow-2xs" title="Consultando y sincronizando con la nube Supabase...">
+                <RefreshCw size={12} className="animate-spin text-blue-600" />
                 Conectando Nube...
               </span>
             ) : (
@@ -2030,11 +2060,11 @@ export default function AssignmentControl() {
                     toast('Modo Local activo. Tus datos continúan seguros.', { icon: '💾', duration: 3500 });
                   }
                 }}
-                className="flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-[10px] font-bold shadow-2xs cursor-pointer transition-colors" 
+                className="flex items-center gap-1 px-2.5 h-7.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 text-xs font-bold shadow-2xs cursor-pointer transition-colors" 
                 title="Haz clic para verificar o sincronizar con la nube"
               >
-                <AlertTriangle size={11} className="text-amber-600 shrink-0" />
-                Modo Local (Clic para Reintentar Nube)
+                <AlertTriangle size={12} className="text-amber-600 shrink-0" />
+                Modo Local
               </button>
             )}
 
@@ -2188,114 +2218,6 @@ export default function AssignmentControl() {
           </span>
         </div>
       </header>
-
-      {/* Floating Toolbar when rows are selected */}
-      {selectedRowIds.length > 0 && (
-        <div className="bg-gradient-to-r from-blue-700 to-indigo-800 text-white rounded-xl shadow-md p-2 px-3 flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-2">
-            <CheckCircle2 size={16} className="text-emerald-400" />
-            <span className="font-bold text-xs">
-              {selectedRowIds.length} fila(s) seleccionada(s)
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {/* Quick Vuelta selector */}
-            <div className="flex items-center gap-1 bg-white/10 px-2 py-0.5 rounded-lg">
-              <span className="text-[10px] font-bold text-blue-200">N° Vuelta:</span>
-              <select
-                value={quickVuelta}
-                onChange={(e) => setQuickVuelta(e.target.value)}
-                className="bg-slate-800 text-white text-[11px] font-black rounded px-1 py-0.5 focus:outline-none"
-              >
-                {[1, 2, 3, 4, 5, 6, 7, 8].map(v => (
-                  <option key={v} value={v}>{v}</option>
-                ))}
-              </select>
-              <button
-                onClick={() => handleAssignBatchVuelta(quickVuelta)}
-                className="bg-blue-500 hover:bg-blue-400 text-white text-[10px] font-bold px-1.5 py-0.5 rounded"
-              >
-                Asignar
-              </button>
-            </div>
-
-            {selectedStaffMember && (
-              <>
-                <button
-                  onClick={() => handleAssignStaff(selectedStaffMember, 'conductor')}
-                  className="bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold px-2 py-0.5 rounded-lg transition-colors shadow-sm flex items-center gap-1"
-                >
-                  <User size={12} />
-                  Chofer: {(selectedStaffMember?.name || '').split(' ')[0] || 'Asignado'}
-                </button>
-                <button
-                  onClick={() => handleAssignStaff(selectedStaffMember, 'auxiliar')}
-                  className="bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold px-2 py-0.5 rounded-lg transition-colors shadow-sm flex items-center gap-1"
-                >
-                  Aux 1
-                </button>
-                <button
-                  onClick={() => handleAssignStaff(selectedStaffMember, 'auxiliar2')}
-                  className="bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold px-2 py-0.5 rounded-lg transition-colors shadow-sm flex items-center gap-1"
-                >
-                  Aux 2
-                </button>
-              </>
-            )}
-
-            {selectedTruckObject && (
-              <>
-                <button
-                  onClick={() => handleAssignTruck(selectedTruckObject)}
-                  className="bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold px-2 py-0.5 rounded-lg transition-colors shadow-sm flex items-center gap-1"
-                >
-                  <Truck size={12} />
-                  Camión: {selectedTruckObject.internal_number || selectedTruckObject.plate}
-                </button>
-                {/* Permite asignar Semirremolque a Rampla */}
-                <button
-                  onClick={() => handleAssignRampla(selectedTruckObject)}
-                  className="bg-teal-600 hover:bg-teal-500 text-white text-[11px] font-bold px-2 py-0.5 rounded-lg transition-colors shadow-sm flex items-center gap-1"
-                >
-                  Rampla
-                </button>
-              </>
-            )}
-
-            <button
-              onClick={() => {
-                clearSlotFromRows(activeDate, selectedRowIds, 'conductor');
-                clearSlotFromRows(activeDate, selectedRowIds, 'auxiliar');
-                clearSlotFromRows(activeDate, selectedRowIds, 'auxiliar2');
-                clearSlotFromRows(activeDate, selectedRowIds, 'camion');
-                clearSlotFromRows(activeDate, selectedRowIds, 'rampla');
-                clearSlotFromRows(activeDate, selectedRowIds, 'vuelta');
-              }}
-              className="bg-white/10 hover:bg-amber-500/80 text-white text-[11px] font-semibold px-2 py-0.5 rounded-lg transition-colors"
-              title="Limpiar asignaciones (desasigna dotación y camión sin eliminar la ruta)"
-            >
-              Limpiar asignaciones
-            </button>
-
-            <button
-              onClick={() => setIsBatchDeleteModalOpen(true)}
-              className="bg-red-600 hover:bg-red-700 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg transition-colors shadow-sm flex items-center gap-1"
-              title="Eliminar rutas seleccionadas de la Disponibilización"
-            >
-              <Trash2 size={12} />
-              Eliminar ({selectedRowIds.length})
-            </button>
-
-            <button
-              onClick={() => setSelectedRowIds([])}
-              className="bg-white/20 hover:bg-white/30 text-white text-[11px] font-semibold px-2 py-0.5 rounded-lg transition-colors"
-            >
-              Deseleccionar
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* THREE-PANEL LAYOUT */}
       <div className="flex-1 flex gap-2 min-h-0 overflow-hidden">
@@ -2502,16 +2424,119 @@ export default function AssignmentControl() {
           
           {/* Matriz Superior: Disponibilización General (expandida hasta abajo) */}
           <div className="flex-1 bg-white rounded-xl shadow-sm border border-slate-200 flex flex-col min-h-0 overflow-hidden">
-            <div className="p-2 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between">
-              <div className="flex items-center gap-1.5">
-                <MapPin size={14} className="text-indigo-600" />
-                <h2 className="font-bold text-slate-800 text-xs">
+            <div className="px-2.5 py-1.5 min-h-[40px] border-b border-slate-100 bg-slate-50/50 flex items-center justify-between gap-2 overflow-x-auto">
+              <div className="flex items-center gap-1.5 shrink-0">
+                <MapPin size={14} className="text-indigo-600 shrink-0" />
+                <h2 className="font-bold text-slate-800 text-xs whitespace-nowrap">
                   Disponibilización General — {activeDate}
                 </h2>
               </div>
-              <span className="text-[11px] text-slate-500 font-medium">
-                Arrastra dotación o camiones hacia las filas.
-              </span>
+
+              {selectedRowIds.length > 0 ? (
+                <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                  <span className="inline-flex items-center gap-1 bg-blue-600 text-white text-xs font-bold px-2 h-6 rounded-md">
+                    <CheckCircle2 size={12} className="text-emerald-300" />
+                    {selectedRowIds.length} sel.
+                  </span>
+
+                  {/* Quick Vuelta selector */}
+                  <div className="flex items-center gap-1 bg-slate-200/80 px-1.5 h-6 rounded-md">
+                    <span className="text-xs font-semibold text-slate-700">Vuelta:</span>
+                    <select
+                      value={quickVuelta}
+                      onChange={(e) => setQuickVuelta(e.target.value)}
+                      className="bg-white text-slate-800 text-xs font-bold rounded px-1 h-5 border border-slate-300 focus:outline-none"
+                    >
+                      {[1, 2, 3, 4, 5, 6, 7, 8].map(v => (
+                        <option key={v} value={v}>{v}</option>
+                      ))}
+                    </select>
+                    <button
+                      onClick={() => handleAssignBatchVuelta(quickVuelta)}
+                      className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-2 h-5 rounded"
+                    >
+                      Asignar
+                    </button>
+                  </div>
+
+                  {selectedStaffMember && (
+                    <>
+                      <button
+                        onClick={() => handleAssignStaff(selectedStaffMember, 'conductor')}
+                        className="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-2 h-6 rounded-md transition-colors flex items-center gap-1"
+                      >
+                        <User size={11} />
+                        Chofer: {(selectedStaffMember?.name || '').split(' ')[0] || 'Asignado'}
+                      </button>
+                      <button
+                        onClick={() => handleAssignStaff(selectedStaffMember, 'auxiliar')}
+                        className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-2 h-6 rounded-md transition-colors"
+                      >
+                        Aux 1
+                      </button>
+                      <button
+                        onClick={() => handleAssignStaff(selectedStaffMember, 'auxiliar2')}
+                        className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold px-2 h-6 rounded-md transition-colors"
+                      >
+                        Aux 2
+                      </button>
+                    </>
+                  )}
+
+                  {selectedTruckObject && (
+                    <>
+                      <button
+                        onClick={() => handleAssignTruck(selectedTruckObject)}
+                        className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-2 h-6 rounded-md transition-colors flex items-center gap-1"
+                      >
+                        <Truck size={11} />
+                        Camión: {selectedTruckObject.internal_number || selectedTruckObject.plate}
+                      </button>
+                      <button
+                        onClick={() => handleAssignRampla(selectedTruckObject)}
+                        className="bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold px-2 h-6 rounded-md transition-colors"
+                      >
+                        Rampla
+                      </button>
+                    </>
+                  )}
+
+                  <button
+                    onClick={() => {
+                      clearSlotFromRows(activeDate, selectedRowIds, 'conductor');
+                      clearSlotFromRows(activeDate, selectedRowIds, 'auxiliar');
+                      clearSlotFromRows(activeDate, selectedRowIds, 'auxiliar2');
+                      clearSlotFromRows(activeDate, selectedRowIds, 'camion');
+                      clearSlotFromRows(activeDate, selectedRowIds, 'rampla');
+                      clearSlotFromRows(activeDate, selectedRowIds, 'vuelta');
+                    }}
+                    className="bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-semibold px-2 h-6 rounded-md transition-colors"
+                    title="Limpiar asignaciones (desasigna dotación y camión sin eliminar la ruta)"
+                  >
+                    Limpiar
+                  </button>
+
+                  <button
+                    onClick={() => setIsBatchDeleteModalOpen(true)}
+                    className="bg-red-600 hover:bg-red-700 text-white text-xs font-bold px-2 h-6 rounded-md transition-colors flex items-center gap-1"
+                    title="Eliminar rutas seleccionadas de la Disponibilización"
+                  >
+                    <Trash2 size={11} />
+                    Eliminar ({selectedRowIds.length})
+                  </button>
+
+                  <button
+                    onClick={() => setSelectedRowIds([])}
+                    className="bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold px-2 h-6 rounded-md transition-colors"
+                  >
+                    Deseleccionar
+                  </button>
+                </div>
+              ) : (
+                <span className="text-xs text-slate-500 font-medium whitespace-nowrap">
+                  Arrastra dotación o camiones hacia las filas.
+                </span>
+              )}
             </div>
 
             <div className="flex-1 overflow-auto">
@@ -3547,8 +3572,8 @@ export default function AssignmentControl() {
                       setAperturarSourceId(e.target.value);
                       const r = assignmentsForDate.find(x => x.id === e.target.value);
                       if (r) {
-                        setAperturarNewRouteNumber(`${r.ruta}-B`);
-                        setAperturarNewRouteName(`${r.cliente || `Ruta ${r.ruta}`} (Aperturada)`);
+                        setAperturarNewRouteNumber(`${r.ruta}`);
+                        setAperturarNewRouteName(r.cliente || `Ruta ${r.ruta}`);
                         setAperturarNewTransportista(r.transportista || '');
                         setAperturarSelectedParadaIds([]);
                         setAperturarFilterAmbiente('TODOS');
@@ -3569,9 +3594,9 @@ export default function AssignmentControl() {
                   <input
                     type="text"
                     value={aperturarNewRouteNumber}
-                    onChange={(e) => setAperturarNewRouteNumber(e.target.value)}
-                    placeholder="Ej: 1611-B o 1700"
-                    className="w-full text-xs font-black border border-blue-300 rounded-lg p-1.5 bg-white text-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    readOnly
+                    className="w-full text-xs font-black border border-slate-200 rounded-lg p-1.5 bg-slate-100 text-slate-700 cursor-not-allowed focus:outline-none"
+                    title="Se genera automáticamente según la ruta y el ambiente seleccionado"
                   />
                 </div>
 
@@ -3580,9 +3605,9 @@ export default function AssignmentControl() {
                   <input
                     type="text"
                     value={aperturarNewRouteName}
-                    onChange={(e) => setAperturarNewRouteName(e.target.value)}
-                    placeholder="Cliente de la nueva ruta"
-                    className="w-full text-xs border border-slate-200 rounded-lg p-1.5 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    readOnly
+                    className="w-full text-xs border border-slate-200 rounded-lg p-1.5 bg-slate-100 text-slate-600 cursor-not-allowed focus:outline-none"
+                    title="Heredado automáticamente de la ruta de origen"
                   />
                 </div>
 
@@ -3591,9 +3616,9 @@ export default function AssignmentControl() {
                   <input
                     type="text"
                     value={aperturarNewTransportista}
-                    onChange={(e) => setAperturarNewTransportista(e.target.value)}
-                    placeholder="Ej: T300 o T405"
-                    className="w-full text-xs border border-slate-200 rounded-lg p-1.5 bg-white text-slate-800 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                    readOnly
+                    className="w-full text-xs border border-slate-200 rounded-lg p-1.5 bg-slate-100 text-slate-600 cursor-not-allowed focus:outline-none"
+                    title="Heredado automáticamente de la ruta de origen"
                   />
                 </div>
               </div>
