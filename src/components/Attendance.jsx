@@ -524,7 +524,7 @@ export default function Attendance() {
 
 
   return (
-    <div className="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-slate-100 max-w-6xl mx-auto">
+    <div className="bg-white p-4 md:p-6 w-full min-h-full">
       {/* Encabezado con indicador exclusivo de Dotación Propia */}
       <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         <div>

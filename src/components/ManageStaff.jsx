@@ -186,7 +186,7 @@ export default function ManageStaff() {
   };
 
   return (
-    <div className="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-slate-100 max-w-6xl mx-auto">
+    <div className="bg-white p-4 md:p-6 w-full min-h-full">
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-6 gap-4">
         <h2 className="text-2xl font-bold text-slate-800">Gestión de Dotación</h2>
         

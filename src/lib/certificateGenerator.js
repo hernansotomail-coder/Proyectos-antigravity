@@ -125,28 +125,6 @@ export async function generateAndSaveCertificatePdf({
     .replace(/[<>:"/\\|?*]/g, '_');
   const fileName = `Certificado_ADQUIM_${correlativoStr}_${safeInternal ? safeInternal + '_' : ''}${safePlate}.pdf`;
 
-  // Abrir el selector de guardado inmediatamente mientras el gesto del usuario está activo
-  let fileHandle = null;
-  if (typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function') {
-    try {
-      fileHandle = await window.showSaveFilePicker({
-        suggestedName: fileName,
-        types: [
-          {
-            description: 'Certificado PDF',
-            accept: { 'application/pdf': ['.pdf'] }
-          }
-        ]
-      });
-    } catch (err) {
-      if (err && err.name === 'AbortError') {
-        return { saved: false, cancelled: true, correlativoStr, fileName };
-      }
-      // Si falla por seguridad/iframe/permisos, continuar y usar descarga tradicional
-      fileHandle = null;
-    }
-  }
-
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -392,22 +370,7 @@ export async function generateAndSaveCertificatePdf({
   const splitFooter = doc.splitTextToSize(footerText, contentWidth);
   doc.text(splitFooter, pageWidth / 2, footerY + 1, { align: 'center' });
 
-  // --- 9. GUARDAR EN CARPETA SELECCIONADA O DESCARGA TRADICIONAL ---
-  const pdfBlob = doc.output('blob');
-
-  if (fileHandle) {
-    try {
-      const writable = await fileHandle.createWritable();
-      await writable.write(pdfBlob);
-      await writable.close();
-      return { saved: true, correlativoStr, fileName };
-    } catch (writeErr) {
-      console.warn('[Certificado PDF] Falló escritura directa con File System Access API, usando descarga tradicional:', writeErr);
-      doc.save(fileName);
-      return { saved: true, correlativoStr, fileName };
-    }
-  } else {
-    doc.save(fileName);
-    return { saved: true, correlativoStr, fileName };
-  }
+  // --- 9. DESCARGAR PDF DIRECTAMENTE ---
+  doc.save(fileName);
+  return { saved: true, correlativoStr, fileName };
 }
