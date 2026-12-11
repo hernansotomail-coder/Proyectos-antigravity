@@ -502,9 +502,6 @@ export default function HistoricalAssignment() {
             </span>
             <h1 className="text-xl font-bold text-slate-800">Histórico de Disponibilización</h1>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Registro auditable de todas las disponibilizaciones guardadas y confirmadas en la operación.
-          </p>
         </div>
 
         <div className="flex items-center gap-2.5">

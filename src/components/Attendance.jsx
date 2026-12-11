@@ -534,9 +534,6 @@ export default function Attendance() {
               Dotación Propia ({ownActiveStaff.length})
             </span>
           </div>
-          <p className="text-xs text-slate-500 mt-1">
-            Gestión y control de asistencia exclusivo para personal propio interno (conductores y auxiliares de la empresa).
-          </p>
         </div>
 
         {/* Botón Consulta Temporal (Google Drive) para Asistencia */}

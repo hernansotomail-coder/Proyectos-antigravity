@@ -1673,12 +1673,6 @@ export default function RouteDispatch({ onlyExternal = false }) {
               {onlyExternal ? 'Envío de Rutas Externos' : 'Envío de Rutas'}
             </h1>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            {onlyExternal 
-              ? 'Rutas asignadas a terceros y flota externa formateadas para coordinación y envío por WhatsApp.'
-              : 'Información guardada desde Disponibilización formateada para envío por WhatsApp personal (Conductor y Auxiliar consolidados).'
-            }
-          </p>
         </div>
 
         {/* Acciones de Cabecera: Selector de Fecha y Botones Globales */}

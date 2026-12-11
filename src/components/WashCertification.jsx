@@ -664,9 +664,6 @@ export default function WashCertification() {
               {isRealtimeConnected ? 'Tiempo Real Activo' : 'Sincronizando...'}
             </span>
           </div>
-          <p className="text-xs text-slate-500 mt-1">
-            Monitoreo en tiempo real de servicios y lavados reportados en flota (hora local de Chile).
-          </p>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">

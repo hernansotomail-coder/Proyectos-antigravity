@@ -165,9 +165,6 @@ export default function UsersManager() {
             </span>
             <h2 className="text-lg font-black text-slate-800">Mantenedor de Usuarios y Permisos de Menú</h2>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Crea credenciales sincronizadas en Supabase y selecciona de forma granular los menús que cada usuario puede Ver y Editar.
-          </p>
         </div>
 
         {/* Indicador de estado de sincronización */}

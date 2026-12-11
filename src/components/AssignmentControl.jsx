@@ -383,23 +383,18 @@ export default function AssignmentControl() {
     initPlanningFromDb?.();
   }, [initPlanningFromDb]);
 
-  // Estado para el menú desplegable tipo engranaje "Otros" (Importar, Exportar, Sincronizar Nube) y "Herramientas"
-  const [isOtrosMenuOpen, setIsOtrosMenuOpen] = useState(false);
-  const otrosMenuRef = useRef(null);
+  // Estado para el menú desplegable "Herramientas" (Consultar, Apertura Ruta, Servicio Extra, Sincronizar Nube, Exportar, Importar)
   const [isHerramientasOpen, setIsHerramientasOpen] = useState(false);
   const herramientasMenuRef = useRef(null);
 
   useEffect(() => {
-    function handleClickOutsideOtros(event) {
-      if (otrosMenuRef.current && !otrosMenuRef.current.contains(event.target)) {
-        setIsOtrosMenuOpen(false);
-      }
+    function handleClickOutsideHerramientas(event) {
       if (herramientasMenuRef.current && !herramientasMenuRef.current.contains(event.target)) {
         setIsHerramientasOpen(false);
       }
     }
-    document.addEventListener('mousedown', handleClickOutsideOtros);
-    return () => document.removeEventListener('mousedown', handleClickOutsideOtros);
+    document.addEventListener('mousedown', handleClickOutsideHerramientas);
+    return () => document.removeEventListener('mousedown', handleClickOutsideHerramientas);
   }, []);
 
   const handleExportBackup = () => {
@@ -1655,6 +1650,28 @@ export default function AssignmentControl() {
   const totalPeso = filteredAssignments.reduce((acc, curr) => acc + (parseFloat(curr.peso) || 0), 0).toFixed(2);
   const totalVueltas = filteredAssignments.length;
 
+  // Helper para mostrar el código del camión sin patente en la matriz
+  const formatCamionWithoutPlate = (camionStr) => {
+    if (!camionStr) return '';
+    return String(camionStr)
+      .replace(/\s*\([^)]*\)\s*/g, '')
+      .replace(/\s*-\s*[A-Za-z0-9]{4,8}$/, '')
+      .trim();
+  };
+
+  // % de Rutas Cubiertas (Conductor + Camión asignado sobre total de rutas del día)
+  const routeCoverageStats = useMemo(() => {
+    const rows = assignmentsForDate || [];
+    const total = rows.length;
+    const covered = rows.filter(r => {
+      const hasCond = r.conductor_name && r.conductor_name.trim() !== '' && !r.conductor_name.toLowerCase().includes('sin ');
+      const hasCam = r.camion && r.camion.trim() !== '' && !r.camion.toLowerCase().includes('sin cami');
+      return hasCond && hasCam;
+    }).length;
+    const pct = total > 0 ? Math.round((covered / total) * 100) : 0;
+    return { covered, total, pct };
+  }, [assignmentsForDate]);
+
   // Tarjetas de dotaciones por Cargo y camiones por Tipo de Vehículo ocupados vs disponibles (Requisito 3)
   const occupancyStats = useMemo(() => {
     const isRM = (t) => {
@@ -1804,6 +1821,11 @@ export default function AssignmentControl() {
     const occExtStaff = occStaffExtSet.size;
     const totExtStaff = Math.max(occExtStaff, totalExtStaff);
 
+    const occPropiaStaff = staffRolesBreakdown.reduce((acc, item) => acc + item.occupied, 0);
+    const totalOccStaffMix = occPropiaStaff + occExtStaff;
+    const propiaStaffPct = totalOccStaffMix > 0 ? Math.round((occPropiaStaff / totalOccStaffMix) * 100) : 0;
+    const externaStaffPct = totalOccStaffMix > 0 ? 100 - propiaStaffPct : 0;
+
     return {
       staffRolesBreakdown,
       truckTypesBreakdown,
@@ -1816,6 +1838,13 @@ export default function AssignmentControl() {
         occupied: occExtTrucks,
         total: totExtTrucks,
         free: Math.max(0, totExtTrucks - occExtTrucks)
+      },
+      staffMix: {
+        propiaOccupied: occPropiaStaff,
+        externaOccupied: occExtStaff,
+        totalOccupied: totalOccStaffMix,
+        propiaPct: propiaStaffPct,
+        externaPct: externaStaffPct
       }
     };
   }, [assignmentsForDate, staffList, fleetList]);
@@ -1888,6 +1917,71 @@ export default function AssignmentControl() {
               />
             </div>
 
+            {/* Etiquetas Locales y m³ al lado del buscador con mismo tamaño que botones */}
+            <span
+              className="bg-indigo-50 text-indigo-700 border border-indigo-200/70 font-bold px-2.5 h-7.5 min-w-[84px] inline-flex items-center justify-center rounded-lg text-xs whitespace-nowrap shrink-0"
+              title="Total de locales en rutas filtradas"
+            >
+              {totalLocales} locales
+            </span>
+            <span
+              className="bg-emerald-50 text-emerald-700 border border-emerald-200/70 font-bold px-2.5 h-7.5 min-w-[84px] inline-flex items-center justify-center rounded-lg text-xs whitespace-nowrap shrink-0"
+              title="Total de metros cúbicos en rutas filtradas"
+            >
+              {totalM3} m³
+            </span>
+
+            {/* % Cubiertas */}
+            <div
+              className="bg-slate-50 border border-slate-200 px-2.5 h-7.5 rounded-lg flex items-center gap-1.5 shrink-0 cursor-help"
+              title={`Rutas cubiertas (con Conductor y Camión): ${routeCoverageStats.covered} de ${routeCoverageStats.total}`}
+            >
+              <span className="text-[10px] font-bold text-slate-500 uppercase tracking-tight">% Cubiertas</span>
+              <span className={`text-xs font-black ${
+                routeCoverageStats.pct >= 100
+                  ? 'text-emerald-700'
+                  : routeCoverageStats.pct >= 50
+                    ? 'text-blue-700'
+                    : 'text-amber-700'
+              }`}>
+                {routeCoverageStats.pct}%
+              </span>
+            </div>
+
+            {/* Gráfico pequeño utilización dotación Propia vs Externa (%) */}
+            <div
+              className="bg-slate-50 border border-slate-200 px-2 h-7.5 rounded-lg flex items-center gap-2 shrink-0 cursor-help"
+              title={`Utilización dotación: Propia ${occupancyStats.staffMix.propiaOccupied} (${occupancyStats.staffMix.propiaPct}%) · Externa ${occupancyStats.staffMix.externaOccupied} (${occupancyStats.staffMix.externaPct}%)`}
+            >
+              <span className="text-[10px] font-bold text-slate-600 whitespace-nowrap">Propia / Ext</span>
+              <div className="w-32 h-5 rounded-md overflow-hidden flex bg-slate-200 text-[10px] font-bold text-white shadow-inner">
+                {occupancyStats.staffMix.totalOccupied === 0 ? (
+                  <div className="w-full h-full flex items-center justify-center text-slate-500 text-[9px] font-semibold">
+                    0% / 0%
+                  </div>
+                ) : (
+                  <>
+                    {occupancyStats.staffMix.propiaPct > 0 && (
+                      <div
+                        style={{ width: `${occupancyStats.staffMix.propiaPct}%` }}
+                        className="bg-blue-600 h-full flex items-center justify-center transition-all duration-300"
+                      >
+                        {occupancyStats.staffMix.propiaPct >= 18 ? `${occupancyStats.staffMix.propiaPct}%` : ''}
+                      </div>
+                    )}
+                    {occupancyStats.staffMix.externaPct > 0 && (
+                      <div
+                        style={{ width: `${occupancyStats.staffMix.externaPct}%` }}
+                        className="bg-amber-600 h-full flex items-center justify-center transition-all duration-300"
+                      >
+                        {occupancyStats.staffMix.externaPct >= 18 ? `${occupancyStats.staffMix.externaPct}%` : ''}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+
             {(selectedRutas.length > 0 || selectedTransportistas.length > 0 || matrixFilterCliente || matrixFilterEstado !== 'Todos') && (
               <button
                 onClick={() => {
@@ -1944,13 +2038,13 @@ export default function AssignmentControl() {
               </button>
             )}
 
-            {/* Menú desplegable "Herramientas" (Consultar, Apertura Ruta, Servicio Extra) */}
+            {/* Menú desplegable "Herramientas" (Consultar, Apertura Ruta, Servicio Extra, Sincronizar Nube, Exportar, Importar) */}
             <div className="relative" ref={herramientasMenuRef}>
               <Button
                 type="button"
                 onClick={() => setIsHerramientasOpen(prev => !prev)}
                 className="bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs h-7.5 px-2.5 flex items-center gap-1 shadow-sm rounded-xl cursor-pointer"
-                title="Herramientas: Consultar, Apertura Ruta, Servicio Extra"
+                title="Herramientas: Consultar, Apertura Ruta, Servicio Extra, Sincronizar, Exportar e Importar"
               >
                 <Wrench size={12} />
                 <span>Herramientas</span>
@@ -1995,63 +2089,47 @@ export default function AssignmentControl() {
                   <Plus size={13} className="text-indigo-600" />
                   <span>Servicio Extra</span>
                 </button>
+
+                <div className="border-t border-slate-100 my-1" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsHerramientasOpen(false);
+                    syncAllToCloud();
+                  }}
+                  className="w-full px-2.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-sky-50 hover:text-sky-700 rounded-lg flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <UploadCloud size={13} className="text-sky-600" />
+                  <span>Sincronizar Nube</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsHerramientasOpen(false);
+                    handleExportBackup();
+                  }}
+                  className="w-full px-2.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Download size={13} className="text-slate-600" />
+                  <span>Exportar</span>
+                </button>
+
+                <label className="w-full px-2.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 rounded-lg flex items-center gap-2 transition-colors cursor-pointer select-none">
+                  <UploadCloud size={13} className="text-indigo-600" />
+                  <span>Importar</span>
+                  <input
+                    type="file"
+                    accept=".json"
+                    onChange={(e) => {
+                      setIsHerramientasOpen(false);
+                      handleImportBackup(e);
+                    }}
+                    className="hidden"
+                  />
+                </label>
               </div>
-            </div>
-
-            {/* Menú desplegable "Otros" con botón tipo engranaje (Importar, Exportar, Sincronizar Nube) */}
-            <div className="relative" ref={otrosMenuRef}>
-              <Button
-                type="button"
-                onClick={() => setIsOtrosMenuOpen(prev => !prev)}
-                className="bg-slate-700 hover:bg-slate-800 text-white font-bold text-xs h-7.5 px-2.5 flex items-center gap-1 shadow-sm rounded-xl cursor-pointer"
-                title="Opciones adicionales: Importar, Exportar, Sincronizar Nube"
-              >
-                <Settings size={13} />
-                <span>Otros</span>
-                <ChevronDown size={12} className={`transition-transform ${isOtrosMenuOpen ? 'rotate-180' : ''}`} />
-              </Button>
-
-              {isOtrosMenuOpen && (
-                <div className="absolute right-0 top-full mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-xl z-50 py-1.5 animate-in fade-in zoom-in-95">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsOtrosMenuOpen(false);
-                      syncAllToCloud();
-                    }}
-                    className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-sky-50 hover:text-sky-700 flex items-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <UploadCloud size={14} className="text-sky-600" />
-                    <span>Sincronizar Nube</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsOtrosMenuOpen(false);
-                      handleExportBackup();
-                    }}
-                    className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-2 transition-colors cursor-pointer"
-                  >
-                    <Download size={14} className="text-slate-600" />
-                    <span>Exportar</span>
-                  </button>
-
-                  <label className="w-full px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 flex items-center gap-2 transition-colors cursor-pointer select-none">
-                    <UploadCloud size={14} className="text-indigo-600" />
-                    <span>Importar</span>
-                    <input
-                      type="file"
-                      accept=".json"
-                      onChange={(e) => {
-                        setIsOtrosMenuOpen(false);
-                        handleImportBackup(e);
-                      }}
-                      className="hidden"
-                    />
-                  </label>
-                </div>
-              )}
             </div>
 
             {/* Botón Guardar */}
@@ -2068,13 +2146,6 @@ export default function AssignmentControl() {
 
         {/* Fila Inferior: Tarjetas resumen extendidas en el extremo completo (Requisito 1) */}
         <div className="w-full flex items-center gap-1.5 text-xs text-slate-500 overflow-x-auto pt-1.5 border-t border-slate-100 scrollbar-thin">
-          <span className="bg-indigo-50 text-indigo-700 font-bold px-2.5 py-0.5 rounded-lg text-[11px] whitespace-nowrap shrink-0">
-            {totalLocales} locales
-          </span>
-          <span className="bg-emerald-50 text-emerald-700 font-bold px-2.5 py-0.5 rounded-lg text-[11px] whitespace-nowrap shrink-0">
-            {totalM3} m³
-          </span>
-
           {/* Separación de Dotación Propia por Cargo */}
           {occupancyStats.staffRolesBreakdown.map(item => (
             <span 
@@ -2086,15 +2157,6 @@ export default function AssignmentControl() {
               {item.occupied}/{item.total} {item.role}
             </span>
           ))}
-
-          {/* Dotación Externa */}
-          <span 
-            className="bg-purple-50 text-purple-700 border border-purple-200/60 font-bold px-2 py-0.5 rounded-lg text-[11px] whitespace-nowrap flex items-center gap-1 cursor-help shrink-0" 
-            title={`Dotación Externa: ${occupancyStats.externosStaff.occupied} ocupados / ${occupancyStats.externosStaff.total} totales (${occupancyStats.externosStaff.free} por ocupar)`}
-          >
-            <Users size={11} className="text-purple-600" />
-            {occupancyStats.externosStaff.occupied}/{occupancyStats.externosStaff.total} Externos
-          </span>
 
           {/* Separación de Camiones Propios RM por Tipo de Vehículo (Azul Pastel) */}
           {occupancyStats.truckTypesBreakdown.map(item => (
@@ -2108,7 +2170,15 @@ export default function AssignmentControl() {
             </span>
           ))}
 
-          {/* Camiones Flota Externa (RM) (Morado Pastel) */}
+          {/* Dotación Externa y Flota Externa juntas al final */}
+          <span 
+            className="bg-purple-50 text-purple-700 border border-purple-200/60 font-bold px-2 py-0.5 rounded-lg text-[11px] whitespace-nowrap flex items-center gap-1 cursor-help shrink-0" 
+            title={`Dotación Externa: ${occupancyStats.externosStaff.occupied} ocupados / ${occupancyStats.externosStaff.total} totales (${occupancyStats.externosStaff.free} por ocupar)`}
+          >
+            <Users size={11} className="text-purple-600" />
+            {occupancyStats.externosStaff.occupied}/{occupancyStats.externosStaff.total} Externos
+          </span>
+
           <span 
             className="bg-purple-50 text-purple-700 border border-purple-200/60 font-bold px-2 py-0.5 rounded-lg text-[11px] whitespace-nowrap flex items-center gap-1 cursor-help shrink-0" 
             title={`Flota Externa (RM): ${occupancyStats.externosFleet.occupied} ocupados / ${occupancyStats.externosFleet.total} totales (${occupancyStats.externosFleet.free} disponibles)`}
@@ -2328,9 +2398,6 @@ export default function AssignmentControl() {
                         {staff.name}
                       </p>
                       <div className="flex items-center gap-1 mt-0.5 flex-wrap">
-                        <span className="text-[9px] text-slate-400 font-mono">
-                          {staff.rut || 'S/RUT'}
-                        </span>
                         <span 
                           className={`px-1 py-0.2 rounded text-[8px] font-semibold ${
                             staff.tipo_dotacion === 'Externo'
@@ -2443,7 +2510,7 @@ export default function AssignmentControl() {
                 </h2>
               </div>
               <span className="text-[11px] text-slate-500 font-medium">
-                "N° de vuelta" (1 al 8) al lado de Fecha. Arrastra dotación o camiones.
+                Arrastra dotación o camiones hacia las filas.
               </span>
             </div>
 
@@ -2460,28 +2527,28 @@ export default function AssignmentControl() {
                         title="Seleccionar todas"
                       />
                     </th>
-                    {/* N° de vuelta, vacía inicialmente con lista 1 al 8 */}
+                    {/* Vuelta, vacía inicialmente con lista 1 al 8 */}
                     <th 
                       onClick={() => handleSortMatrix('n_vuelta')}
                       className="px-2.5 py-2 text-center bg-amber-50/70 text-amber-900 border-r border-amber-200 cursor-pointer select-none hover:bg-amber-100 transition-colors"
-                      title="Clic para ordenar por N° de vuelta"
+                      title="Clic para ordenar por Vuelta"
                     >
                       <div className="flex items-center justify-center gap-1">
-                        <span>N° de vuelta</span>
+                        <span>Vuelta</span>
                         <span className={`text-[10px] ${matrixSortCol === 'n_vuelta' ? 'text-amber-800 font-bold' : 'text-amber-400 opacity-60'}`}>
                           {matrixSortCol === 'n_vuelta' ? (matrixSortDir === 'asc' ? '▲' : '▼') : '↕'}
                         </span>
                       </div>
                     </th>
 
-                    {/* N° de Ruta al lado de N° de vuelta */}
+                    {/* Ruta al lado de Vuelta */}
                     <th 
                       onClick={() => handleSortMatrix('ruta')}
                       className="px-2.5 py-2 font-black text-slate-800 bg-slate-200/60 border-r border-slate-300 cursor-pointer select-none hover:bg-slate-300/70 transition-colors"
-                      title="Clic para ordenar por N° de Ruta"
+                      title="Clic para ordenar por Ruta"
                     >
                       <div className="flex items-center gap-1">
-                        <span>N° de Ruta</span>
+                        <span>Ruta</span>
                         <span className={`text-[10px] ${matrixSortCol === 'ruta' ? 'text-blue-700 font-bold' : 'text-slate-400 opacity-60'}`}>
                           {matrixSortCol === 'ruta' ? (matrixSortDir === 'asc' ? '▲' : '▼') : '↕'}
                         </span>
@@ -2529,12 +2596,12 @@ export default function AssignmentControl() {
 
                     <th 
                       onClick={() => handleSortMatrix('camion')}
-                      className="px-2.5 py-2 text-emerald-700 bg-emerald-50/50 cursor-pointer select-none hover:bg-emerald-100/70 transition-colors"
+                      className="px-2.5 py-2 cursor-pointer select-none hover:bg-slate-200/60 transition-colors"
                       title="Clic para ordenar por Camión"
                     >
                       <div className="flex items-center gap-1">
                         <span>Camión</span>
-                        <span className={`text-[10px] ${matrixSortCol === 'camion' ? 'text-emerald-800 font-bold' : 'text-emerald-400 opacity-60'}`}>
+                        <span className={`text-[10px] ${matrixSortCol === 'camion' ? 'text-blue-600 font-bold' : 'text-slate-400 opacity-60'}`}>
                           {matrixSortCol === 'camion' ? (matrixSortDir === 'asc' ? '▲' : '▼') : '↕'}
                         </span>
                       </div>
@@ -2567,25 +2634,12 @@ export default function AssignmentControl() {
                     </th>
 
                     <th 
-                      onClick={() => handleSortMatrix('referencia')}
-                      className="px-2.5 py-2 cursor-pointer select-none hover:bg-slate-200/60 transition-colors"
-                      title="Clic para ordenar por Referencia"
-                    >
-                      <div className="flex items-center gap-1">
-                        <span>Referencia</span>
-                        <span className={`text-[10px] ${matrixSortCol === 'referencia' ? 'text-blue-600 font-bold' : 'text-slate-400 opacity-60'}`}>
-                          {matrixSortCol === 'referencia' ? (matrixSortDir === 'asc' ? '▲' : '▼') : '↕'}
-                        </span>
-                      </div>
-                    </th>
-
-                    <th 
                       onClick={() => handleSortMatrix('locales')}
                       className="px-2.5 py-2 text-center cursor-pointer select-none hover:bg-slate-200/60 transition-colors"
-                      title="Clic para ordenar por Cantidad de Locales"
+                      title="Clic para ordenar por Locales"
                     >
                       <div className="flex items-center justify-center gap-1">
-                        <span>Cantidad de Locales</span>
+                        <span>Locales</span>
                         <span className={`text-[10px] ${matrixSortCol === 'locales' ? 'text-blue-600 font-bold' : 'text-slate-400 opacity-60'}`}>
                           {matrixSortCol === 'locales' ? (matrixSortDir === 'asc' ? '▲' : '▼') : '↕'}
                         </span>
@@ -2769,7 +2823,7 @@ export default function AssignmentControl() {
 
                         {/* 4. Conductor */}
                         <td 
-                          className="px-2.5 py-2 font-bold text-slate-800 max-w-[130px] truncate bg-blue-50/20 transition-colors hover:bg-blue-100/40"
+                          className="px-2.5 py-2 text-[11px] font-medium text-slate-700 max-w-[130px] truncate bg-blue-50/20 transition-colors hover:bg-blue-100/40"
                           title={row.conductor_name}
                           onDragOver={(e) => {
                             e.preventDefault();
@@ -2784,7 +2838,7 @@ export default function AssignmentControl() {
                         >
                           {row.conductor_name ? (
                             <span className="flex items-center justify-between gap-1 pointer-events-auto">
-                              <span className="truncate flex items-center gap-1">
+                              <span className="truncate font-medium flex items-center gap-1">
                                 <span className="truncate">{row.conductor_name}</span>
                                 {staffList.find(s => s.name === row.conductor_name)?.tipo_dotacion === 'Externo' && (
                                   <span className="px-1 py-0.2 rounded text-[7px] font-black bg-purple-100 text-purple-700 border border-purple-200 shrink-0" title="Dotación Externa">
@@ -2807,7 +2861,7 @@ export default function AssignmentControl() {
 
                         {/* 5. Auxiliar */}
                         <td 
-                          className="px-2.5 py-2 text-slate-700 max-w-[120px] truncate bg-indigo-50/20 transition-colors hover:bg-indigo-100/40"
+                          className="px-2.5 py-2 text-[11px] text-slate-700 max-w-[120px] truncate bg-indigo-50/20 transition-colors hover:bg-indigo-100/40"
                           title={row.aux1_name}
                           onDragOver={(e) => {
                             e.preventDefault();
@@ -2845,7 +2899,7 @@ export default function AssignmentControl() {
 
                         {/* 6. Auxiliar 2 */}
                         <td 
-                          className="px-2.5 py-2 text-slate-700 max-w-[120px] truncate bg-indigo-50/20 transition-colors hover:bg-indigo-100/40"
+                          className="px-2.5 py-2 text-[11px] text-slate-700 max-w-[120px] truncate bg-indigo-50/20 transition-colors hover:bg-indigo-100/40"
                           title={row.aux2_name}
                           onDragOver={(e) => {
                             e.preventDefault();
@@ -2874,9 +2928,9 @@ export default function AssignmentControl() {
                           )}
                         </td>
 
-                        {/* 7. Camión (Con Tipo de equipo en hover - Requisito 5) */}
+                        {/* 7. Camión (Sin patente, sin color, con Tipo de equipo en hover) */}
                         <td 
-                          className="px-2.5 py-2 font-bold text-slate-800 bg-emerald-50/20 relative group/truck transition-colors hover:bg-emerald-100/40"
+                          className="px-2.5 py-2 text-[11px] font-medium text-slate-700 relative group/truck transition-colors hover:bg-slate-50"
                           onDragOver={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
@@ -2891,10 +2945,10 @@ export default function AssignmentControl() {
                           {row.camion ? (
                             <div className="flex items-center justify-between gap-1">
                               <span 
-                                className="bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-black text-[11px] cursor-help inline-flex items-center gap-1"
+                                className="text-slate-700 font-medium text-[11px] cursor-help inline-flex items-center gap-1"
                                 title={`Tipo de equipo: ${row.tipo_equipo || 'No especificado'}`}
                               >
-                                {row.camion}
+                                {formatCamionWithoutPlate(row.camion)}
                               </span>
                               <button 
                                 onClick={() => clearSlotFromRows(activeDate, [row.id], 'camion')}
@@ -2957,30 +3011,17 @@ export default function AssignmentControl() {
                           {getBriefingOperation(row) || row.cliente}
                         </td>
 
-                        {/* 12. Referencia */}
-                        <td className="px-2.5 py-2">
-                          <input 
-                            type="text" 
-                            value={row.referencia || ''} 
-                            onChange={(e) => updateAssignmentField(activeDate, row.id, 'referencia', e.target.value)}
-                            placeholder="Comentario..."
-                            className="w-20 px-1 py-0.5 border border-slate-200 rounded text-xs focus:ring-1 focus:ring-blue-500 bg-transparent"
-                          />
+                        {/* 12. Locales (sin color) */}
+                        <td className="px-2.5 py-2 text-center font-medium text-slate-700 text-[11px]">
+                          {row.locales || 0}
                         </td>
 
-                        {/* 13. Cantidad de Locales */}
-                        <td className="px-2.5 py-2 text-center font-bold">
-                          <span className="bg-indigo-100 text-indigo-800 px-2 py-0.5 rounded-full text-xs">
-                            {row.locales || 0}
-                          </span>
-                        </td>
-
-                        {/* 14. Metros cubicos */}
+                        {/* 13. Metros cubicos */}
                         <td className="px-2.5 py-2 text-right font-mono font-bold text-emerald-700">
                           {row.m3 || 0}
                         </td>
 
-                        {/* 15. Acción Eliminar Ruta */}
+                        {/* 14. Acción Eliminar Ruta */}
                         <td className="px-2 py-2 text-center">
                           <button
                             type="button"
@@ -2997,7 +3038,7 @@ export default function AssignmentControl() {
 
                   {filteredAssignments.length === 0 && (
                     <tr>
-                      <td colSpan="15" className="px-4 py-12 text-center text-slate-500">
+                      <td colSpan="12" className="px-4 py-12 text-center text-slate-500">
                         No hay servicios para la fecha {activeDate}. Ve al menú <span className="font-bold text-blue-600">Planificación &gt; Asignación diaria</span> para cargar y transmitir la planilla de ruteo.
                       </td>
                     </tr>
@@ -3060,28 +3101,29 @@ export default function AssignmentControl() {
                 className="w-full pl-5 pr-1.5 py-0.5 text-[10px] border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-emerald-500 bg-slate-50"
               />
             </div>
-            {/* Filtro por estado documental (Requisito 3) */}
-            <select
-              value={truckDocFilter}
-              onChange={e => setTruckDocFilter(e.target.value)}
-              className="w-full text-[9px] font-bold border border-slate-200 rounded p-1 bg-slate-50 text-slate-700 focus:outline-none"
-              title="Filtrar por estado documental (REV. TÉC., GASES, PC, SOAP, CARNES)"
-            >
-              <option value="todos">Todos los equipos</option>
-              <option value="al_dia">Al día (Sin alertas)</option>
-              <option value="alertas">Con alertas o vencidos</option>
-            </select>
-            {/* Filtro por origen de flota (Propia / Externa) */}
-            <select
-              value={truckTipoFilter}
-              onChange={e => setTruckTipoFilter(e.target.value)}
-              className="w-full text-[9px] font-bold border border-slate-200 rounded p-1 bg-slate-50 text-slate-700 focus:outline-none"
-              title="Filtrar por origen de flota (Propia vs Externa)"
-            >
-              <option value="todos">Flota: Todas (Propia + Externa)</option>
-              <option value="propia">Solo Flota Propia</option>
-              <option value="externa">Solo Flota Externa</option>
-            </select>
+            {/* Filtros de estado documental y tipo de flota en la misma fila (igual que Dotación) */}
+            <div className="grid grid-cols-2 gap-1">
+              <select
+                value={truckDocFilter}
+                onChange={e => setTruckDocFilter(e.target.value)}
+                className="w-full text-[9px] font-bold border border-slate-200 rounded p-1 bg-slate-50 text-slate-700 focus:outline-none"
+                title="Filtrar por estado documental (REV. TÉC., GASES, PC, SOAP, CARNES)"
+              >
+                <option value="todos">Estado</option>
+                <option value="al_dia">Al día (Sin alertas)</option>
+                <option value="alertas">Con alertas o vencidos</option>
+              </select>
+              <select
+                value={truckTipoFilter}
+                onChange={e => setTruckTipoFilter(e.target.value)}
+                className="w-full text-[9px] font-bold border border-slate-200 rounded p-1 bg-slate-50 text-slate-700 focus:outline-none"
+                title="Filtrar por origen de flota (Propia vs Externa)"
+              >
+                <option value="todos">Tipo de flota</option>
+                <option value="propia">Solo Flota Propia</option>
+                <option value="externa">Solo Flota Externa</option>
+              </select>
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto p-1 space-y-1">
@@ -3137,15 +3179,12 @@ export default function AssignmentControl() {
                     isBlocked ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing'
                   } ${cardBgClass}`}
                 >
-                  <div className="flex items-center justify-between mb-0.5">
-                    <div className="flex items-center gap-1">
-                      <div className={`${isBlocked ? 'bg-red-700' : 'bg-slate-800'} text-white text-[10px] font-black px-1.5 py-0.2 rounded tracking-wider flex items-center gap-1`}>
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <div className={`${isBlocked ? 'bg-red-700' : 'bg-slate-800'} text-white text-[10px] font-black px-1.5 py-0.2 rounded tracking-wider flex items-center gap-1 shrink-0`}>
                         {isBlocked && <span>🚫</span>}
                         <span>{truck.internal_number || truck.plate}</span>
                       </div>
-                      <span className="text-[10px] text-slate-500 font-bold">
-                        {truck.plate}
-                      </span>
                       {isBlocked ? (
                         <span 
                           className="text-[8px] font-black px-1.5 py-0.2 rounded bg-red-100 text-red-800 border border-red-300 uppercase truncate max-w-[100px]" 
@@ -3188,35 +3227,13 @@ export default function AssignmentControl() {
                     </button>
                   </div>
 
-                  <div className="text-[9px] text-slate-500 truncate flex items-center justify-between gap-1">
-                    <span className="truncate">{truck.brand || 'Equipo'} • {truck.type || 'General'}</span>
-                    {isBlocked ? (
+                  {isBlocked && (
+                    <div className="mt-0.5 flex items-center justify-end">
                       <span className="text-[8px] font-bold text-red-600 bg-red-50 px-1 rounded shrink-0">
                         NO DISPONIBLE
                       </span>
-                    ) : (truck.maxPayloadKg !== null || truck.maxAssignedVueltaWeight > 0) && (
-                      <span
-                        className={`text-[8px] font-black px-1 py-0.2 rounded border shrink-0 ${
-                          truck.isOverweight
-                            ? 'bg-red-100 text-red-800 border-red-300'
-                            : truck.maxAssignedVueltaWeight > 0
-                              ? 'bg-blue-50 text-blue-700 border-blue-200'
-                              : 'bg-slate-100 text-slate-600 border-slate-200'
-                        }`}
-                        title={
-                          truck.maxPayloadKg !== null
-                            ? `Carga asignada (máx. vuelta): ${formatKgDisplay(truck.maxAssignedVueltaWeight)} kg / Capacidad: ${formatKgDisplay(truck.maxPayloadKg)} kg`
-                            : `Carga asignada: ${formatKgDisplay(truck.maxAssignedVueltaWeight)} kg`
-                        }
-                      >
-                        {truck.maxAssignedVueltaWeight > 0
-                          ? truck.maxPayloadKg !== null
-                            ? `${formatKgDisplay(truck.maxAssignedVueltaWeight)}/${formatKgDisplay(truck.maxPayloadKg)} kg`
-                            : `${formatKgDisplay(truck.maxAssignedVueltaWeight)} kg`
-                          : `Máx ${formatKgDisplay(truck.maxPayloadKg)} kg`}
-                      </span>
-                    )}
-                  </div>
+                    </div>
+                  )}
 
                   {/* Etiquetas de alerta de documentos (REV. TÉC., GASES, PC, SOAP, CARNES) */}
                   {truck.health?.alertDocs?.length > 0 && (

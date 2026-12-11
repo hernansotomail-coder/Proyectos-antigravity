@@ -1652,11 +1652,6 @@ export default function EstatusDiario() {
                 </div>
                 <div>
                   <h1 className="text-xl font-black text-slate-800 tracking-tight">Estatus Diario de Distribución</h1>
-                  <p className="text-xs text-slate-500 font-medium">
-                    {processedData 
-                      ? `Consolidado operativo para el día ${processedData.fechaCorteDmy} con ${processedData.totalRegistros} registros`
-                      : 'Consolidación automática, segmentación y matrices pivote de avance por cuenta'}
-                  </p>
                 </div>
               </div>
             </div>

@@ -1463,9 +1463,6 @@ export default function Briefing() {
             <h1 className="text-sm sm:text-base font-black tracking-wide uppercase text-white">
               RESUMEN DE ASIGNACIÓN · BRIEFING
             </h1>
-            <p className="text-[11px] text-blue-200">
-              Control operacional y balance de flota, cajas, kilos y ambientes por cliente.
-            </p>
           </div>
         </div>
 

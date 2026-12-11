@@ -755,9 +755,6 @@ export default function DailyPlanning() {
             </span>
             <h1 className="text-xl font-bold text-slate-800">Asignación Diaria</h1>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Importa el archivo de ruteo Sheet1, transforma en tabla dinámica y transmite a Disponibilización.
-          </p>
         </div>
 
         {/* Action Tabs */}

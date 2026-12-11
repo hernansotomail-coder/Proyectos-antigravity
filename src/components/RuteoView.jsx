@@ -1820,9 +1820,6 @@ export default function RuteoView() {
             </span>
             <h1 className="text-lg font-black text-slate-800">Matriz de Asignación de Rutas</h1>
           </div>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Vista ejecutiva consolidada por viaje. Búsqueda rápida, filtros combinados dinámicos, turnos, horarios y destinos destacados.
-          </p>
         </div>
 
         <div className="flex items-center gap-2">

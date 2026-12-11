@@ -213,9 +213,6 @@ export default function ManualDeUso() {
                 Oficial 2026
               </span>
             </div>
-            <p className="text-xs text-slate-500 font-medium">
-              Documentación técnica y operativa interactiva para la plataforma Key Logistics.
-            </p>
           </div>
         </div>
 
