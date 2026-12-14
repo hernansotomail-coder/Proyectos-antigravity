@@ -976,13 +976,16 @@ export default function AssignmentControl() {
       const typeLower = (t.type || '').toLowerCase();
       const intUpper = (t.internal_number || '').trim().toUpperCase();
 
-      // 1. Semirremolques / Ramplas: Prefijo S o R en el interno (ej: S287, R101) o tipo que incluya rampla/semirremolque
-      const isSemirremolque = 
-        intUpper.startsWith('S') || 
-        intUpper.startsWith('R') || 
-        typeLower.includes('semirremolque') || 
-        typeLower.includes('semiremolque') || 
-        typeLower.includes('rampla');
+      const isExplicitTruck = typeLower.includes('camion') || typeLower.includes('camión') || typeLower.includes('camioneta');
+      const isSpOrRu = /^(SP|RU)\d*/i.test(intUpper);
+
+      // 1. Semirremolques / Ramplas: Prefijo S o R en el interno (ej: S287, R101) o tipo que incluya rampla/semirremolque,
+      // excluyendo camiones explícitos o internos SP/RU (ej: SP01, RU01)
+      const isSemirremolque =
+        typeLower.includes('semirremolque') ||
+        typeLower.includes('semiremolque') ||
+        typeLower.includes('rampla') ||
+        ((intUpper.startsWith('S') || intUpper.startsWith('R')) && !isExplicitTruck && !isSpOrRu);
 
       if (isSemirremolque) {
         semis.push(t);
@@ -991,8 +994,7 @@ export default function AssignmentControl() {
 
       // 2. Tractos: Prefijo T en el interno (ej: T589, T1365) o tipo que incluya tracto.
       // Excluir estrictamente si tiene prefijo de camión/externo (C, VL, TL) o tipo explícito de camión/camioneta.
-      const hasTruckPrefix = intUpper.startsWith('C') || intUpper.startsWith('VL') || intUpper.startsWith('TL');
-      const isExplicitTruck = typeLower.includes('camion') || typeLower.includes('camión') || typeLower.includes('camioneta');
+      const hasTruckPrefix = intUpper.startsWith('C') || intUpper.startsWith('VL') || intUpper.startsWith('TL') || isSpOrRu;
 
       const isTracto = (intUpper.startsWith('T') || typeLower.includes('tracto')) && !hasTruckPrefix && !isExplicitTruck;
 
@@ -1657,7 +1659,15 @@ export default function AssignmentControl() {
         if (slot === 'auto' || !slot) {
           const truckType = (parsed.data?.type || '').toLowerCase();
           const truckInt = (parsed.data?.internal_number || '').trim().toUpperCase();
-          if (parsed.type === 'rampla' || truckInt.startsWith('S') || truckInt.startsWith('R') || truckType.includes('semirremolque') || truckType.includes('rampla')) {
+          const isExplicitTruckType = truckType.includes('camion') || truckType.includes('camión') || truckType.includes('camioneta');
+          const isSpOrRu = /^(SP|RU)\d*/i.test(truckInt);
+          const isRamplaUnit =
+            parsed.type === 'rampla' ||
+            truckType.includes('semirremolque') ||
+            truckType.includes('semiremolque') ||
+            truckType.includes('rampla') ||
+            ((truckInt.startsWith('S') || truckInt.startsWith('R')) && !isExplicitTruckType && !isSpOrRu);
+          if (isRamplaUnit) {
             slot = 'rampla';
           } else {
             slot = 'camion';
@@ -2621,12 +2631,12 @@ export default function AssignmentControl() {
 
                     <th 
                       onClick={() => handleSortMatrix('camion')}
-                      className="px-2.5 py-2 cursor-pointer select-none hover:bg-slate-200/60 transition-colors"
+                      className="px-2.5 py-2 text-emerald-700 bg-emerald-50/50 cursor-pointer select-none hover:bg-emerald-100/70 transition-colors"
                       title="Clic para ordenar por Camión"
                     >
                       <div className="flex items-center gap-1">
                         <span>Camión</span>
-                        <span className={`text-[10px] ${matrixSortCol === 'camion' ? 'text-blue-600 font-bold' : 'text-slate-400 opacity-60'}`}>
+                        <span className={`text-[10px] ${matrixSortCol === 'camion' ? 'text-emerald-800 font-bold' : 'text-emerald-400 opacity-60'}`}>
                           {matrixSortCol === 'camion' ? (matrixSortDir === 'asc' ? '▲' : '▼') : '↕'}
                         </span>
                       </div>
@@ -2953,9 +2963,9 @@ export default function AssignmentControl() {
                           )}
                         </td>
 
-                        {/* 7. Camión (Sin patente, sin color, con Tipo de equipo en hover) */}
+                        {/* 7. Camión (Sin patente, en verde como antes, con Tipo de equipo en hover) */}
                         <td 
-                          className="px-2.5 py-2 text-[11px] font-medium text-slate-700 relative group/truck transition-colors hover:bg-slate-50"
+                          className="px-2.5 py-2 font-bold text-slate-800 bg-emerald-50/20 relative group/truck transition-colors hover:bg-emerald-100/40"
                           onDragOver={(e) => {
                             e.preventDefault();
                             e.stopPropagation();
@@ -2970,7 +2980,7 @@ export default function AssignmentControl() {
                           {row.camion ? (
                             <div className="flex items-center justify-between gap-1">
                               <span 
-                                className="text-slate-700 font-medium text-[11px] cursor-help inline-flex items-center gap-1"
+                                className="bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-black text-[11px] cursor-help inline-flex items-center gap-1"
                                 title={`Tipo de equipo: ${row.tipo_equipo || 'No especificado'}`}
                               >
                                 {formatCamionWithoutPlate(row.camion)}

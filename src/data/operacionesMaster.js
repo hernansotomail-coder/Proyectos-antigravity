@@ -8876,10 +8876,17 @@ export function resolveClienteForStop(parada, parentRoute = {}) {
   const pOwner = String(parada?.owner || parentRoute?.owner || '').trim().toUpperCase();
   const ruta = String(parentRoute?.ruta || '').trim();
   const fallback = String(parada?.cliente || parentRoute?.cliente || parentRoute?.nombreRuta || '').trim();
-  const destUpperDirect = String(parada?.destino || '').toUpperCase();
+  const destUpper = String(parada?.destino || '').toUpperCase();
+  const esGrupoCopec = isGrupoCopecRoute(ruta) || fallback.toUpperCase().includes('GRUPO COPEC');
 
-  if (destUpperDirect.includes('STREAT')) {
+  if (destUpper.includes('STREAT')) {
     return 'Streat Burguer';
+  }
+  if (destUpper.includes('CARLS JR') || destUpper.includes('CARL JR')) {
+    return 'Carls Jr';
+  }
+  if (destUpper.includes('SBARRO')) {
+    return 'Sbarro';
   }
 
   if (isAramarkFixedRoute(ruta) || pTransp === 'T503' || fallback.toUpperCase().includes('ARAMARK')) {
@@ -8895,6 +8902,11 @@ export function resolveClienteForStop(parada, parentRoute = {}) {
     return 'Centralizado';
   }
   if (PETROLERAS_TRANSPORTISTAS.includes(pTransp)) {
+    if (esGrupoCopec || /PRONTO|BARRA|EXPRESS|COPEC|USS LOS LEONES|UAI STGO|METRO PEDRO DE VALDIVIA/.test(destUpper)) {
+      return 'Copec';
+    }
+    if (/SHELL|UPA|UPITA|ENEX/.test(destUpper)) return 'Enex';
+    if (/ASTOP|ESMAX/.test(destUpper)) return 'Esmax';
     return 'Petroleras';
   }
   if (TRANSPORTISTA_MASTER_INFO[pTransp]) {
@@ -8905,24 +8917,31 @@ export function resolveClienteForStop(parada, parentRoute = {}) {
   const routeTranspMatches = String(parentRoute?.codigo_transportista || parentRoute?.transportista || '').toUpperCase().match(/T\d{3}/g);
   if (routeTranspMatches && routeTranspMatches.length === 1) {
     const code = routeTranspMatches[0];
-    if (PETROLERAS_TRANSPORTISTAS.includes(code)) return 'Petroleras';
+    if (PETROLERAS_TRANSPORTISTAS.includes(code)) {
+      return esGrupoCopec ? 'Copec' : 'Petroleras';
+    }
     if (TRANSPORTISTA_MASTER_INFO[code]) return TRANSPORTISTA_MASTER_INFO[code].clienteCorto;
   }
 
   // Fallback por destino si es claramente identificable
-  const destUpper = String(parada?.destino || '').toUpperCase();
-  if (destUpper.includes('SBARRO')) return 'Sbarro';
-  if (destUpper.includes('CARLS JR') || destUpper.includes('CARL JR')) return 'Carls Jr';
-  if (destUpper.includes('STREAT BURGER') || destUpper.includes('STREAT BURGUER')) return 'Streat Burguer';
   if (destUpper.includes('JUAN VALDEZ')) return 'Juan Valdez';
   if (destUpper.includes('SUBWAY')) return 'Subway';
   if (destUpper.includes('OXXO')) return 'Oxxo';
   if (destUpper.includes('PEDIDOS YA')) return 'Pedidos Ya';
-  if (/SHELL|PRONTO|EXPRESS|ASTOP|COPEC|ENEX|UPA|UPITA/.test(destUpper)) return 'Petroleras';
+  if (/PRONTO|BARRA|EXPRESS|COPEC|USS LOS LEONES|UAI STGO|METRO PEDRO DE VALDIVIA/.test(destUpper)) {
+    return esGrupoCopec ? 'Copec' : 'Petroleras';
+  }
+  if (/SHELL|UPA|UPITA|ENEX/.test(destUpper)) return esGrupoCopec ? 'Enex' : 'Petroleras';
+  if (/ASTOP|ESMAX/.test(destUpper)) return esGrupoCopec ? 'Esmax' : 'Petroleras';
+
+  if (esGrupoCopec) {
+    return 'Copec';
+  }
 
   const canon = canonicalizeOperation(fallback);
   if (canon && !/MULTIRUTA/i.test(canon)) {
     if (canon === 'PETROLERAS') return 'Petroleras';
+    if (canon.toUpperCase() === 'GRUPO COPEC') return 'Copec';
     return canon;
   }
   return 'Petroleras';
