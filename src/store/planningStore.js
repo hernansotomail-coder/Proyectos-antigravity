@@ -2234,78 +2234,132 @@ export const usePlanningStore = create((set, get) => ({
   // DESASIGNAR CONDUCTOR O AUXILIAR AUTOMÁTICAMENTE AL MARCAR "AUSENTE"
   unassignWorkerByAbsence: async (isoDate, staffObj) => {
     if (!isoDate || !staffObj) return false;
-    const cleanIso = String(isoDate).slice(0, 10);
-    const parts = cleanIso.split('-');
-    const dmy = parts.length === 3 && parts[0].length === 4 ? `${parts[2]}-${parts[1]}-${parts[0]}` : cleanIso;
-    const cleanFecha = normalizeDate(dmy) || dmy;
+    return get().reconcileAbsentWorkersBatch([{ isoDate, staffObj }], false);
+  },
 
-    const { transmittedAssignments } = get();
-    const targetKey = Object.keys(transmittedAssignments || {}).find(
-      (k) => normalizeDate(k) === cleanFecha || k === cleanFecha
-    );
-    if (!targetKey) return false;
-
-    const currentRows = transmittedAssignments[targetKey];
-    if (!Array.isArray(currentRows) || currentRows.length === 0) return false;
+  // RECONCILIACIÓN EN LOTE DE TRABAJADORES AUSENTES (LIMPIA DISPONIBILIZACIÓN, HISTÓRICO Y ESTATUS DIARIO)
+  reconcileAbsentWorkersBatch: async (absentPairs = [], silentToast = true) => {
+    if (!Array.isArray(absentPairs) || absentPairs.length === 0) return false;
 
     const cleanRut = (r) => String(r || '').replace(/[^0-9kK]/g, '').toUpperCase();
-    const cleanName = (n) => String(n || '').trim().toUpperCase();
-    const sRut = cleanRut(staffObj.rut);
-    const sName = cleanName(staffObj.name);
-    if (!sRut && !sName) return false;
+    const cleanName = (n) =>
+      String(n || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toUpperCase();
 
-    const isMatch = (rutVal, nameVal) => {
-      const r = cleanRut(rutVal);
-      const n = cleanName(nameVal);
-      return Boolean((sRut && r && r === sRut) || (sName && n && n === sName));
-    };
+    const { transmittedAssignments } = get();
+    const allDateKeys = Object.keys(transmittedAssignments || {});
+    if (allDateKeys.length === 0) return false;
 
-    let modifiedCount = 0;
-    const updatedRows = currentRows.map((row) => {
-      let changed = false;
-      const next = { ...row };
+    // Agrupar ausentes por clave de fecha en transmittedAssignments
+    const byTargetKey = new Map();
+    absentPairs.forEach(({ isoDate, staffObj }) => {
+      if (!isoDate || !staffObj) return;
+      const cleanIso = String(isoDate).slice(0, 10);
+      const parts = cleanIso.split('-');
+      const dmy = parts.length === 3 && parts[0].length === 4 ? `${parts[2]}-${parts[1]}-${parts[0]}` : cleanIso;
+      const cleanFecha = normalizeDate(dmy) || dmy;
+      const targetKey = allDateKeys.find((k) => normalizeDate(k) === cleanFecha || k === cleanFecha);
+      if (!targetKey) return;
 
-      if (isMatch(row.conductor_rut, row.conductor_name) || (!row.conductor_name && isMatch(row.conductor_rut, row.conductor))) {
-        next.conductor_name = '';
-        next.conductor_rut = '';
-        next.conductor = '';
-        next.conductor_id = null;
-        changed = true;
-      }
-      if (isMatch(row.aux1_rut, row.aux1_name)) {
-        next.aux1_name = '';
-        next.aux1_rut = '';
-        next.aux1_id = null;
-        changed = true;
-      }
-      if (isMatch(row.aux2_rut, row.aux2_name)) {
-        next.aux2_name = '';
-        next.aux2_rut = '';
-        next.aux2_id = null;
-        changed = true;
-      }
-      if (row.auxiliar && sName && cleanName(row.auxiliar).includes(sName)) {
-        const remaining = [next.aux1_name, next.aux2_name].filter(Boolean).join(' / ');
-        next.auxiliar = remaining;
-        changed = true;
-      }
+      const sRut = cleanRut(staffObj.rut);
+      const sName = cleanName(staffObj.name);
+      if (!sRut && !sName) return;
 
-      if (changed) modifiedCount += 1;
-      return next;
+      if (!byTargetKey.has(targetKey)) byTargetKey.set(targetKey, []);
+      byTargetKey.get(targetKey).push({ sRut, sName, displayName: staffObj.name });
     });
 
-    if (modifiedCount === 0) return false;
+    if (byTargetKey.size === 0) return false;
 
-    const updatedMap = { ...transmittedAssignments, [targetKey]: updatedRows };
+    let anyModified = false;
+    let updatedMap = { ...transmittedAssignments };
+    let lastSynced = null;
+    const touchedKeys = [];
+    const freedNames = new Set();
+
+    byTargetKey.forEach((absentList, targetKey) => {
+      const currentRows = updatedMap[targetKey];
+      if (!Array.isArray(currentRows) || currentRows.length === 0) return;
+
+      let modifiedCount = 0;
+      const updatedRows = currentRows.map((row) => {
+        let changed = false;
+        const next = { ...row };
+
+        absentList.forEach(({ sRut, sName, displayName }) => {
+          const isMatch = (rutVal, nameVal) => {
+            const r = cleanRut(rutVal);
+            const n = cleanName(nameVal);
+            return Boolean((sRut && r && r === sRut) || (sName && n && n === sName));
+          };
+
+          if (isMatch(next.conductor_rut, next.conductor_name) || (!next.conductor_name && isMatch(next.conductor_rut, next.conductor))) {
+            next.conductor_name = '';
+            next.conductor_rut = '';
+            next.conductor = '';
+            next.conductor_id = null;
+            changed = true;
+            if (displayName) freedNames.add(displayName);
+          }
+          if (isMatch(next.aux1_rut, next.aux1_name)) {
+            next.aux1_name = '';
+            next.aux1_rut = '';
+            next.aux1_id = null;
+            changed = true;
+            if (displayName) freedNames.add(displayName);
+          }
+          if (isMatch(next.aux2_rut, next.aux2_name)) {
+            next.aux2_name = '';
+            next.aux2_rut = '';
+            next.aux2_id = null;
+            changed = true;
+            if (displayName) freedNames.add(displayName);
+          }
+          if (next.auxiliar && sName && cleanName(next.auxiliar).includes(sName)) {
+            const remaining = [next.aux1_name, next.aux2_name].filter(Boolean).join(' / ');
+            next.auxiliar = remaining;
+            changed = true;
+            if (displayName) freedNames.add(displayName);
+          }
+        });
+
+        if (changed) modifiedCount += 1;
+        return next;
+      });
+
+      if (modifiedCount > 0) {
+        anyModified = true;
+        updatedMap[targetKey] = updatedRows;
+        touchedKeys.push({ targetKey, updatedRows });
+      }
+    });
+
+    if (!anyModified) return false;
+
     persistAssignments(updatedMap);
-    const synced = syncHistoryAndSavedForDate(get(), targetKey, updatedRows);
+    let currentState = get();
+    touchedKeys.forEach(({ targetKey, updatedRows }) => {
+      lastSynced = syncHistoryAndSavedForDate({ ...currentState, transmittedAssignments: updatedMap }, targetKey, updatedRows);
+      currentState = { ...currentState, ...lastSynced };
+    });
+
     set({
       transmittedAssignments: updatedMap,
-      ...synced
+      ...(lastSynced || {})
     });
 
-    await persistAssignmentsToDb(targetKey, updatedRows, true);
-    toast.info(`Se liberó la asignación de ${staffObj.name} (${targetKey}) por estado Ausente y se actualizó Estatus Diario.`);
+    await Promise.all([
+      ...touchedKeys.map(({ targetKey, updatedRows }) => persistAssignmentsToDb(targetKey, updatedRows, true)),
+      lastSynced?.savedHistoryList ? persistHistoryToDb(lastSynced.savedHistoryList) : Promise.resolve(true)
+    ]);
+
+    if (!silentToast && freedNames.size > 0) {
+      toast.info(`Se liberó la asignación de ${Array.from(freedNames).join(', ')} por estado Ausente (Disponibilización, Histórico y Estatus Diario).`);
+    }
     return true;
   },
 

@@ -73,6 +73,23 @@ export const useAttendanceStore = create((set, get) => ({
       });
 
       set({ attendanceList: allData });
+
+      // Reconciliar en segundo plano cualquier trabajador ya marcado como "Ausente" que aún figure en ruta (Disponibilización + Histórico + Estatus Diario)
+      const absentRows = allData.filter((r) => r.service_type === 'Ausente');
+      if (absentRows.length > 0) {
+        const staffList = useStaffStore.getState().staffList || [];
+        const reconcile = usePlanningStore.getState().reconcileAbsentWorkersBatch;
+        if (reconcile && staffList.length > 0) {
+          const staffById = new Map(staffList.map((s) => [s.id, s]));
+          const pairs = absentRows
+            .map((r) => ({ isoDate: r.date, staffObj: staffById.get(r.staff_id) }))
+            .filter((p) => p.staffObj);
+          if (pairs.length > 0) {
+            reconcile(pairs, true).catch(() => {});
+          }
+        }
+      }
+
       return allData;
     } catch (err) {
       console.warn('[AttendanceStore] Error al cargar la asistencia en segundo plano:', err);
@@ -91,18 +108,18 @@ export const useAttendanceStore = create((set, get) => ({
 
       if (error) throw error;
 
-      // Si algún trabajador quedó marcado como "Ausente", liberar su ruta asignada ese día y reflejar en Estatus Diario
+      // Si algún trabajador quedó marcado como "Ausente", liberar su ruta asignada ese día y reflejar en Histórico y Estatus Diario
       const absentRecords = attendanceRecords.filter((r) => r.service_type === 'Ausente');
       if (absentRecords.length > 0) {
         const staffList = useStaffStore.getState().staffList || [];
-        const unassign = usePlanningStore.getState().unassignWorkerByAbsence;
-        if (unassign) {
-          await Promise.all(
-            absentRecords.map((rec) => {
-              const st = staffList.find((s) => s.id === rec.staff_id);
-              return st ? unassign(rec.date, st) : Promise.resolve(false);
-            })
-          );
+        const reconcile = usePlanningStore.getState().reconcileAbsentWorkersBatch;
+        if (reconcile) {
+          const pairs = absentRecords
+            .map((rec) => ({ isoDate: rec.date, staffObj: staffList.find((s) => s.id === rec.staff_id) }))
+            .filter((p) => p.staffObj);
+          if (pairs.length > 0) {
+            await reconcile(pairs, false);
+          }
         }
       }
 
@@ -153,9 +170,9 @@ export const useAttendanceStore = create((set, get) => ({
       if (serviceType === 'Ausente' && records.length > 0) {
         const staffList = useStaffStore.getState().staffList || [];
         const st = staffList.find((s) => s.id === staffId);
-        const unassign = usePlanningStore.getState().unassignWorkerByAbsence;
-        if (st && unassign) {
-          await Promise.all(records.map((rec) => unassign(rec.date, st)));
+        const reconcile = usePlanningStore.getState().reconcileAbsentWorkersBatch;
+        if (st && reconcile) {
+          await reconcile(records.map((rec) => ({ isoDate: rec.date, staffObj: st })), false);
         }
       }
 
