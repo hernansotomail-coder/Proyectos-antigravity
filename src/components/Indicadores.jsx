@@ -583,6 +583,7 @@ export default function Indicadores() {
           rep1Rows: Array.isArray(h.rep1Matrix) ? h.rep1Matrix : [],
           flatRows: [],
           redespachosList: Array.isArray(h.redespachosList) ? h.redespachosList : [],
+          codRechazoCounts: h.codRechazoCounts && typeof h.codRechazoCounts === 'object' ? h.codRechazoCounts : {},
           fechaLabel: h.fechaCorte || h.fechaIso
         }))
       : (() => {
@@ -598,6 +599,7 @@ export default function Indicadores() {
             rep1Rows: isPivotObj ? rep1Candidate : [],
             flatRows: Array.isArray(pd) ? pd : [],
             redespachosList: pd && !Array.isArray(pd) && Array.isArray(pd.redespachosList) ? pd.redespachosList : [],
+            codRechazoCounts: pd && !Array.isArray(pd) && pd.codRechazoCounts && typeof pd.codRechazoCounts === 'object' ? pd.codRechazoCounts : {},
             fechaLabel: estatusSnapshot?.fechaCorte || pd?.fechaCorteDmy || 'Sin corte cargado'
           }];
         })();
@@ -620,10 +622,16 @@ export default function Indicadores() {
     let total = 0;
     const allRedespachos = [];
     const allFlatRows = [];
+    const codRechazoMap = {};
 
     snapshotsToUse.forEach((snap) => {
       if (snap.redespachosList.length > 0) allRedespachos.push(...snap.redespachosList);
       if (snap.flatRows.length > 0) allFlatRows.push(...snap.flatRows);
+      Object.entries(snap.codRechazoCounts || {}).forEach(([cod, cnt]) => {
+        const cleanCod = String(cod || '').trim();
+        if (!cleanCod) return;
+        codRechazoMap[cleanCod] = (codRechazoMap[cleanCod] || 0) + Number(cnt || 0);
+      });
 
       if (snap.rep1Rows.length > 0) {
         snap.rep1Rows.forEach((r) => {
@@ -761,6 +769,16 @@ export default function Indicadores() {
       pct: paretoSum > 0 ? ((c.count / paretoSum) * 100).toFixed(1) : '0.0'
     }));
 
+    const codRechazoEntries = Object.entries(codRechazoMap)
+      .filter(([, cnt]) => cnt > 0)
+      .map(([label, count]) => ({ label, count }))
+      .sort((a, b) => b.count - a.count);
+    const codRechazoSum = codRechazoEntries.reduce((acc, c) => acc + c.count, 0);
+    const paretoCodRechazo = codRechazoEntries.map((c) => ({
+      ...c,
+      pct: codRechazoSum > 0 ? ((c.count / codRechazoSum) * 100).toFixed(1) : '0.0'
+    }));
+
     const accountList = Object.values(byAccount)
       .map((a) => ({
         ...a,
@@ -783,6 +801,7 @@ export default function Indicadores() {
       negativeTotal,
       negativePct,
       paretoCausales: paretoWithPct,
+      paretoCodRechazo,
       accountList,
       topIncidentDestinations,
       criticalIncidents: criticalIncidents.slice(0, 15)
@@ -1371,25 +1390,50 @@ export default function Indicadores() {
             />
           </div>
 
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
-            <h3 className="text-sm font-black text-slate-800 mb-3">Pareto de Causales de No Entrega / 2da Vuelta (Estatus Diario)</h3>
-            {serviceMetrics.paretoCausales.length === 0 ? (
-              <p className="text-xs text-slate-500 py-3 text-center">Sin incidencias ni 2da vuelta registradas en el corte actual.</p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {serviceMetrics.paretoCausales.map((p) => (
-                  <div key={p.label} className="space-y-1 text-xs">
-                    <div className="flex justify-between font-semibold">
-                      <span className="text-slate-700">{p.label}</span>
-                      <span className="text-slate-900 font-bold">{p.count} ({p.pct}%)</span>
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs space-y-5">
+            <div>
+              <h3 className="text-sm font-black text-slate-800 mb-3">Pareto de Causales de No Entrega / 2da Vuelta (Estatus Diario)</h3>
+              {serviceMetrics.paretoCausales.length === 0 ? (
+                <p className="text-xs text-slate-500 py-3 text-center">Sin incidencias ni 2da vuelta registradas en el corte actual.</p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {serviceMetrics.paretoCausales.map((p) => (
+                    <div key={p.label} className="space-y-1 text-xs">
+                      <div className="flex justify-between font-semibold">
+                        <span className="text-slate-700">{p.label}</span>
+                        <span className="text-slate-900 font-bold">{p.count} ({p.pct}%)</span>
+                      </div>
+                      <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                        <div className="h-full bg-rose-500 rounded-full" style={{ width: `${p.pct}%` }} />
+                      </div>
                     </div>
-                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                      <div className="h-full bg-rose-500 rounded-full" style={{ width: `${p.pct}%` }} />
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="pt-4 border-t border-slate-100">
+              <p className="text-[11px] font-bold text-slate-500 uppercase mb-3">Detalle por Cod. Rechazo</p>
+              {serviceMetrics.paretoCodRechazo.length === 0 ? (
+                <p className="text-xs text-slate-400 py-2">
+                  Sin códigos de rechazo registrados en los cortes cargados (asegúrate de volver a subir el Excel en Estatus Diario si la columna &quot;Cod. Rechazo&quot; tiene datos).
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {serviceMetrics.paretoCodRechazo.map((p) => (
+                    <div key={p.label} className="space-y-1 text-xs">
+                      <div className="flex justify-between font-semibold">
+                        <span className="text-slate-700 truncate pr-2" title={p.label}>{p.label}</span>
+                        <span className="text-slate-900 font-bold shrink-0">{p.count} ({p.pct}%)</span>
+                      </div>
+                      <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                        <div className="h-full bg-amber-500 rounded-full" style={{ width: `${p.pct}%` }} />
+                      </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">

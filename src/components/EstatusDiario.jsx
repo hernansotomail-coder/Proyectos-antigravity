@@ -895,6 +895,10 @@ export default function EstatusDiario() {
         const fechaIdx = findColIdx(['fecha', 'fec', 'date']);
         const estadoIdx = findColIdx(['estado', 'status', 'estatus']);
         const destinoIdx = findColIdx(['destino', 'local', 'nombre punto', 'cliente']);
+        const codRechazoIdx = findColIdx([
+          'cod. rechazo', 'cod rechazo', 'codigo rechazo', 'código rechazo',
+          'cod_rechazo', 'cod.rechazo', 'motivo rechazo', 'causal rechazo', 'causal'
+        ]);
         const esMultiruteo = targetName.toLowerCase() === 'multiruteo';
         const cuentaIdx = esMultiruteo
           ? findColIdx(['cuenta', 'operacion', 'operación', 'subcuenta', 'cliente', 'marca'], destinoIdx)
@@ -947,8 +951,9 @@ export default function EstatusDiario() {
             estado = 'ENTREGADO';
           }
 
-          // Destino para reglas de Petrolera
+          // Destino y Cod. Rechazo
           const destino = destinoIdx !== -1 ? String(row[destinoIdx] || '').trim() : '';
+          const codRechazo = codRechazoIdx !== -1 ? String(row[codRechazoIdx] || '').trim() : '';
 
           // Clasificaciones especiales para Petrolera (aplica también si viene dentro de MULTIRUTEO)
           const cuentaLower = cuentaFinal.toLowerCase();
@@ -969,6 +974,7 @@ export default function EstatusDiario() {
             FechaIso: rowIso,
             Estado: estado,
             Destino: destino,
+            CodRechazo: codRechazo,
             Clientes_Petroleras: clientePetrolera,
             Formato_Copec: formatoCopec
           });
@@ -1185,6 +1191,16 @@ export default function EstatusDiario() {
       const criticosExitosos = criticosRows.filter(r => ESTADOS_AVANCE_GLOBAL.has(r.Estado)).length;
       const pctCriticos = criticosTotal > 0 ? (criticosExitosos / criticosTotal) * 100 : 0;
 
+      // 5b. Conteo de Cod. Rechazo para Pareto en Indicadores (sobre no entregas / 2da vuelta / redespacho o cualquier fila con código válido)
+      const codRechazoCounts = {};
+      allRows.forEach((r) => {
+        const rawCod = String(r.CodRechazo || '').trim();
+        if (!rawCod) return;
+        const normCod = rawCod.toUpperCase();
+        if (['-', '0', 'N/A', 'NA', 'NINGUNO', 'SIN RECHAZO', 'NULL', 'NAN'].includes(normCod)) return;
+        codRechazoCounts[rawCod] = (codRechazoCounts[rawCod] || 0) + 1;
+      });
+
       const dataToSave = {
         fechaCorteDmy: targetDmy,
         fechaIso: isoTarget,
@@ -1199,6 +1215,7 @@ export default function EstatusDiario() {
         ruteoCriticosCount: ruteoCriticasNormSet.size,
         redespachosCount,
         redespachosList,
+        codRechazoCounts,
         rep1,
         rep2,
         rep3,
@@ -1302,6 +1319,7 @@ export default function EstatusDiario() {
                 fechaIso: isoTarget,
                 rep1Matrix: dataToSave.rep1?.matrix || [],
                 redespachosList: dataToSave.redespachosList || [],
+                codRechazoCounts: dataToSave.codRechazoCounts || {},
                 totalRegistros: dataToSave.totalRegistros || 0,
                 savedAt: nowIso
               },
