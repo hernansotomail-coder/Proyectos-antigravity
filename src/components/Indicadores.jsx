@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import {
   Activity, Truck, Users, CheckCircle2, AlertTriangle, Calendar,
   RefreshCw, Download, ShieldCheck, Wrench, Clock, TrendingUp,
-  Layers, Snowflake, FileWarning, BarChart3, Zap
+  Layers, FileWarning, BarChart3, Zap
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { toast } from 'sonner';
@@ -163,7 +163,7 @@ export default function Indicadores() {
   const attendanceList = useAttendanceStore((s) => s.attendanceList);
   const fetchAttendanceByDateRange = useAttendanceStore((s) => s.fetchAttendanceByDateRange);
   const transmittedAssignments = usePlanningStore((s) => s.transmittedAssignments);
-  const changeHistory = usePlanningStore((s) => s.changeHistory);
+  const changeHistoryList = usePlanningStore((s) => s.changeHistoryList);
   const loadChangeHistory = usePlanningStore((s) => s.loadChangeHistory);
   const tiendasCriticas = useTiendasCriticasStore((s) => s.tiendas);
 
@@ -195,7 +195,7 @@ export default function Indicadores() {
       if (forceRefresh || lastLoadedRange !== rangeKey) {
         tasks.push(fetchAttendanceByDateRange(sIso, eIso));
       }
-      if (forceRefresh || !changeHistory || changeHistory.length === 0) {
+      if (forceRefresh || !changeHistoryList || changeHistoryList.length === 0) {
         tasks.push(loadChangeHistory?.());
       }
 
@@ -229,7 +229,7 @@ export default function Indicadores() {
     } finally {
       setIsRefreshing(false);
     }
-  }, [fleetList, staffList, lastLoadedRange, changeHistory, fetchFleet, fetchStaff, fetchAttendanceByDateRange, loadChangeHistory]);
+  }, [fleetList, staffList, lastLoadedRange, changeHistoryList, fetchFleet, fetchStaff, fetchAttendanceByDateRange, loadChangeHistory]);
 
   useEffect(() => {
     if (!hasFetchedInitialRef.current) {
@@ -430,6 +430,8 @@ export default function Indicadores() {
     const byWeekday = Array.from({ length: 7 }, (_, i) => ({
       day: WEEKDAYS_ES[i],
       ausencias: 0,
+      ausencia: 0,
+      licencia: 0,
       total: 0
     }));
     const workerLoad = {};
@@ -464,10 +466,12 @@ export default function Indicadores() {
         counts.Ausente += 1;
         byRole[role].ausencias += 1;
         byWeekday[wd].ausencias += 1;
+        byWeekday[wd].ausencia += 1;
       } else if (st === 'Licencia') {
         counts.Licencia += 1;
         byRole[role].ausencias += 1;
         byWeekday[wd].ausencias += 1;
+        byWeekday[wd].licencia += 1;
       } else if (st === 'Vacaciones') {
         counts.Vacaciones += 1;
       } else if (String(st).startsWith('Permiso')) {
@@ -475,6 +479,7 @@ export default function Indicadores() {
         if (st === 'Permiso sin goce') {
           byRole[role].ausencias += 1;
           byWeekday[wd].ausencias += 1;
+          byWeekday[wd].ausencia += 1;
         }
       }
     });
@@ -543,7 +548,15 @@ export default function Indicadores() {
       totalRecords,
       counts,
       absenteeismPct,
-      byRole: Object.values(byRole),
+      byRole: Object.values(byRole).map((r) => {
+        const trabajadoTotal = r.trabajado + r.disponible;
+        const docEfectPct = trabajadoTotal > 0 ? ((r.ausencias / trabajadoTotal) * 100).toFixed(1) : '0.0';
+        return {
+          ...r,
+          trabajadoTotal,
+          docEfectPct
+        };
+      }),
       byWeekday,
       totalRoutes,
       extRoutes,
@@ -634,7 +647,8 @@ export default function Indicadores() {
           const rechazado = Number(r['RECHAZADO'] || 0);
           const parcial = Number(r['PARCIAL'] || 0);
           const retornando = Number(r['RETORNANDO'] || 0);
-          const enProceso = enPunto + enRuta + cdc;
+          const onTimeRow = ent + enPunto;
+          const enProceso = enRuta + cdc;
 
           total += rowTotal;
           statusCounts.ENTREGADO += ent;
@@ -654,7 +668,7 @@ export default function Indicadores() {
             byAccount[cuenta] = { cuenta, total: 0, entregado: 0, incidencias: 0, segundaVuelta: 0, enProceso: 0 };
           }
           byAccount[cuenta].total += rowTotal;
-          byAccount[cuenta].entregado += ent;
+          byAccount[cuenta].entregado += onTimeRow;
           byAccount[cuenta].incidencias += neg;
           byAccount[cuenta].segundaVuelta += segVuelta + redesp;
           byAccount[cuenta].enProceso += enProceso;
@@ -663,14 +677,18 @@ export default function Indicadores() {
         total += snap.flatRows.length;
         snap.flatRows.forEach((r) => {
           const cuenta = r.Cuenta || r.cuenta || 'MULTIRUTEO';
-          const estado = String(r.Estado || r.estado || '').trim().toUpperCase();
+          let estado = String(r.Estado || r.estado || '').trim().toUpperCase();
+          if (estado === 'ENTREGADO F/H' || estado === 'ENTREGADO F / H' || estado === 'ENTREGADO FH' || estado === 'ENTREGADO F-H') {
+            estado = 'ENTREGADO';
+          }
           if (statusCounts[estado] !== undefined) statusCounts[estado] += 1;
 
           if (!byAccount[cuenta]) {
-            byAccount[cuenta] = { cuenta, total: 0, entregado: 0, incidencias: 0, segundaVuelta: 0 };
+            byAccount[cuenta] = { cuenta, total: 0, entregado: 0, incidencias: 0, segundaVuelta: 0, enProceso: 0 };
           }
           byAccount[cuenta].total += 1;
-          if (estado === 'ENTREGADO') byAccount[cuenta].entregado += 1;
+          if (estado === 'ENTREGADO' || estado === 'EN EL PUNTO') byAccount[cuenta].entregado += 1;
+          if (estado === 'EN RUTA' || estado === 'CDC') byAccount[cuenta].enProceso += 1;
           if (['NO SALIO', 'L. CERRADO', 'RECHAZADO', 'PARCIAL', 'RETORNANDO'].includes(estado)) {
             byAccount[cuenta].incidencias += 1;
           }
@@ -721,7 +739,8 @@ export default function Indicadores() {
       .sort((a, b) => b.count - a.count)
       .slice(0, 10);
 
-    const otifPct = total > 0 ? ((statusCounts.ENTREGADO / total) * 100).toFixed(1) : '0.0';
+    const onTimeCount = statusCounts.ENTREGADO + statusCounts['EN EL PUNTO'];
+    const otifPct = total > 0 ? ((onTimeCount / total) * 100).toFixed(1) : '0.0';
     const negativeTotal = statusCounts['NO SALIO'] + statusCounts['L. CERRADO'] + statusCounts.RECHAZADO + statusCounts.PARCIAL + statusCounts.RETORNANDO;
     const negativePct = total > 0 ? ((negativeTotal / total) * 100).toFixed(1) : '0.0';
 
@@ -759,6 +778,7 @@ export default function Indicadores() {
       hasHistoricalDays: filteredHist.length > 0,
       total,
       statusCounts,
+      onTimeCount,
       otifPct,
       negativeTotal,
       negativePct,
@@ -776,22 +796,53 @@ export default function Indicadores() {
     const startIso = startDate;
     const endIso = endDate;
 
-    const recentChanges = (changeHistory || []).filter((c) => {
-      const ts = c.timestamp || c.fecha_registro || c.date || '';
-      const iso = String(ts).slice(0, 10);
-      return iso >= startIso && iso <= endIso;
+    const recentChanges = (changeHistoryList || []).filter((c) => {
+      const iso = dmyToIso(c.fechaPlanificacion) || String(c.timestamp || c.fecha_registro || c.date || '').slice(0, 10);
+      if (!iso || iso < startIso || iso > endIso) return false;
+      if (!includeSaturdays) {
+        const dObj = new Date(`${iso}T12:00:00`);
+        if (!isNaN(dObj.getTime()) && dObj.getDay() === 6) return false;
+      }
+      return true;
     });
 
     const fleetByKey = new Map();
     (fleetList || []).forEach((f) => {
-      if (f.plate) fleetByKey.set(String(f.plate).trim().toUpperCase(), f);
-      if (f.internal_number) fleetByKey.set(String(f.internal_number).trim().toUpperCase(), f);
+      if (f.plate) {
+        const p = String(f.plate).trim().toUpperCase();
+        fleetByKey.set(p, f);
+        fleetByKey.set(p.replace(/[^A-Z0-9]/g, ''), f);
+      }
+      if (f.internal_number) {
+        const n = String(f.internal_number).trim().toUpperCase();
+        fleetByKey.set(n, f);
+      }
     });
 
-    // Última fecha planificada disponible (RM)
+    // Fechas planificadas disponibles ordenadas de más reciente a más antigua
     const dateKeys = Object.keys(transmittedAssignments || {}).filter((k) => Array.isArray(transmittedAssignments[k]));
     dateKeys.sort((a, b) => (dmyToIso(b) || '').localeCompare(dmyToIso(a) || ''));
-    const latestDateKey = dateKeys[0] || null;
+
+    // Total de rutas planificadas en el rango para calcular % de cambios en planificación
+    let totalPlannedRoutesInRange = 0;
+    const rangeDateKeys = [];
+    dateKeys.forEach((dk) => {
+      const iso = dmyToIso(dk);
+      if (!iso || iso < startIso || iso > endIso) return;
+      if (!includeSaturdays) {
+        const dObj = new Date(`${iso}T12:00:00`);
+        if (!isNaN(dObj.getTime()) && dObj.getDay() === 6) return;
+      }
+      rangeDateKeys.push(dk);
+      totalPlannedRoutesInRange += (transmittedAssignments[dk] || []).length;
+    });
+
+    const changesPct = totalPlannedRoutesInRange > 0
+      ? ((recentChanges.length / totalPlannedRoutesInRange) * 100).toFixed(1)
+      : '0.0';
+
+    // Última fecha planificada en el rango (o última disponible si no hay en rango)
+    const latestDateKey = rangeDateKeys[0] || dateKeys[0] || null;
     const latestRoutes = latestDateKey ? transmittedAssignments[latestDateKey] : [];
 
     let coldRoutesCount = 0;
@@ -799,19 +850,43 @@ export default function Indicadores() {
     let rmRoutesCount = 0;
     const ambCounts = { C: 0, R: 0, S: 0 };
 
+    const isColdValue = (val) => {
+      if (!val) return false;
+      const clean = String(val).trim().toLowerCase();
+      return clean !== '' && clean !== 'no' && clean !== 'seco' && clean !== 'n/a' && clean !== '-';
+    };
+
     (latestRoutes || []).forEach((r) => {
-      const key = String(r.patente || r.truck_plate || r.plate || r.camion || r.internal_number || '').trim().toUpperCase();
-      const truck = fleetByKey.get(key);
+      const rawKey = String(r.patente || r.truck_plate || r.plate || r.camion || r.internal_number || r.vehiculo || '').trim().toUpperCase();
+      const truck = fleetByKey.get(rawKey) || fleetByKey.get(rawKey.replace(/[^A-Z0-9]/g, ''));
       if (truck && !isVehicleRM(truck)) return;
 
       rmRoutesCount += 1;
-      const amb = String(r.ambiente || 'S').trim().toUpperCase();
-      if (ambCounts[amb] !== undefined) ambCounts[amb] += 1;
+      const routeAmbs = new Set();
+      if (Array.isArray(r.ambientes) && r.ambientes.length > 0) {
+        r.ambientes.forEach((a) => {
+          const code = String(a || '').trim().toUpperCase();
+          if (code) routeAmbs.add(code);
+        });
+      }
+      if (Array.isArray(r.paradas) && r.paradas.length > 0) {
+        r.paradas.forEach((p) => {
+          const code = String(p?.ambiente || '').trim().toUpperCase();
+          if (code) routeAmbs.add(code);
+        });
+      }
+      if (routeAmbs.size === 0) {
+        routeAmbs.add(String(r.ambiente || 'S').trim().toUpperCase() || 'S');
+      }
 
-      if (amb === 'C' || amb === 'R') {
+      routeAmbs.forEach((amb) => {
+        if (ambCounts[amb] !== undefined) ambCounts[amb] += 1;
+      });
+
+      if (routeAmbs.has('C') || routeAmbs.has('R')) {
         coldRoutesCount += 1;
         if (truck) {
-          const hasFrio = Boolean(truck.frio && String(truck.frio).toLowerCase() !== 'no' && String(truck.frio).toLowerCase() !== 'seco');
+          const hasFrio = isColdValue(truck.frio) || isColdValue(truck.type2);
           const washInfo = getCertExpirationInfo(truck.ultima_certificacion || truck.fecha_ultimo_lavado);
           if (!hasFrio || (washInfo.diffDays !== null && washInfo.diffDays < 0)) {
             coldMismatchCount += 1;
@@ -911,6 +986,8 @@ export default function Indicadores() {
 
     return {
       recentChangesCount: recentChanges.length,
+      totalPlannedRoutesInRange,
+      changesPct,
       latestDateKey: latestDateKey || 'Sin planificación',
       latestRoutesCount: rmRoutesCount,
       ambCounts,
@@ -922,7 +999,7 @@ export default function Indicadores() {
       clientGrowthList,
       m3ClientList
     };
-  }, [changeHistory, transmittedAssignments, fleetList, startDate, endDate, includeSaturdays]);
+  }, [changeHistoryList, transmittedAssignments, fleetList, startDate, endDate, includeSaturdays]);
 
   const handleExportExcel = () => {
     try {
@@ -938,16 +1015,16 @@ export default function Indicadores() {
         { Categoría: 'Dotación', Indicador: `Ausentismo + Licencias (${windowDays}d)`, Valor: `${staffMetrics.absenteeismPct}%` },
         { Categoría: 'Dotación', Indicador: `Dependencia Rutas Externas (${windowDays}d)`, Valor: `${staffMetrics.externalDependencyPct}%` },
         { Categoría: 'Dotación', Indicador: 'Días con Disponible + Externo simultáneo', Valor: staffMetrics.daysWithAvailableAndExternal },
-        { Categoría: 'Servicio', Indicador: 'OTIF / Entregado (Estatus Diario)', Valor: `${serviceMetrics.otifPct}%` },
-        { Categoría: 'Servicio', Indicador: 'Incidencias Negativas (%)', Valor: `${serviceMetrics.negativePct}%` },
+        { Categoría: 'Servicio', Indicador: 'ON TIME (Estatus Diario)', Valor: `${serviceMetrics.otifPct}%` },
+        { Categoría: 'Servicio', Indicador: 'No entregado (%)', Valor: `${serviceMetrics.negativePct}%` },
         { Categoría: 'Servicio', Indicador: '2da Vuelta', Valor: serviceMetrics.statusCounts['2DA VUELTA'] },
-        { Categoría: 'Procesos', Indicador: `Cambios Registrados (${windowDays}d)`, Valor: processMetrics.recentChangesCount },
+        { Categoría: 'Procesos', Indicador: `Cambios en Planificación (${windowDays}d)`, Valor: `${processMetrics.changesPct}%` },
         { Categoría: 'Procesos', Indicador: 'Alertas Cadena de Frío / Lavado', Valor: processMetrics.coldMismatchCount }
       ];
 
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryRows), 'Resumen KPIs');
       if (serviceMetrics.accountList.length > 0) {
-        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(serviceMetrics.accountList), 'OTIF por Cuenta');
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(serviceMetrics.accountList), 'ON TIME por Cuenta');
       }
       if (fleetMetrics.docAlerts.length > 0) {
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(fleetMetrics.docAlerts), 'Alertas Documentos');
@@ -1214,32 +1291,45 @@ export default function Indicadores() {
                     <tr className="border-b border-slate-100 text-slate-500 text-left">
                       <th className="py-1.5 font-bold">Rol</th>
                       <th className="py-1.5 font-bold text-right">Trabajado</th>
-                      <th className="py-1.5 font-bold text-right">Disponible</th>
-                      <th className="py-1.5 font-bold text-right">Aus/Lic</th>
+                      <th className="py-1.5 font-bold text-right">Ausente</th>
+                      <th className="py-1.5 font-bold text-right">Doc efect.</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {staffMetrics.byRole.map((r) => (
                       <tr key={r.role}>
                         <td className="py-2 font-bold text-slate-800">{r.role}</td>
-                        <td className="py-2 text-right text-emerald-700 font-semibold">{r.trabajado}</td>
-                        <td className="py-2 text-right text-blue-700 font-semibold">{r.disponible}</td>
-                        <td className="py-2 text-right text-rose-700 font-bold">{r.ausencias}</td>
+                        <td className="py-2 text-right text-emerald-700 font-semibold">{r.trabajadoTotal}</td>
+                        <td className="py-2 text-right text-rose-700 font-semibold">{r.ausencias}</td>
+                        <td className="py-2 text-right text-slate-900 font-bold">{r.docEfectPct}%</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
 
-              <div className="pt-2 border-t border-slate-100">
-                <p className="text-[11px] font-bold text-slate-500 uppercase mb-2">Ausencias / Licencias por Día</p>
-                <div className="grid grid-cols-7 gap-1.5 text-center">
-                  {staffMetrics.byWeekday.map((wd) => (
-                    <div key={wd.day} className="bg-slate-50 rounded-lg p-2 border border-slate-100">
-                      <p className="text-[10px] font-bold text-slate-500">{wd.day}</p>
-                      <p className="text-sm font-black text-rose-600 mt-0.5">{wd.ausencias}</p>
-                    </div>
-                  ))}
+              <div className="pt-2 border-t border-slate-100 space-y-3">
+                <div>
+                  <p className="text-[11px] font-bold text-slate-500 uppercase mb-2">Ausencias por Día</p>
+                  <div className="grid grid-cols-7 gap-1.5 text-center">
+                    {staffMetrics.byWeekday.map((wd) => (
+                      <div key={`aus-${wd.day}`} className="bg-slate-50 rounded-lg p-2 border border-slate-100">
+                        <p className="text-[10px] font-bold text-slate-500">{wd.day}</p>
+                        <p className="text-sm font-black text-rose-600 mt-0.5">{wd.ausencia}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <p className="text-[11px] font-bold text-slate-500 uppercase mb-2">Licencias por Día</p>
+                  <div className="grid grid-cols-7 gap-1.5 text-center">
+                    {staffMetrics.byWeekday.map((wd) => (
+                      <div key={`lic-${wd.day}`} className="bg-slate-50 rounded-lg p-2 border border-slate-100">
+                        <p className="text-[10px] font-bold text-slate-500">{wd.day}</p>
+                        <p className="text-sm font-black text-amber-600 mt-0.5">{wd.licencia}</p>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               </div>
             </div>
@@ -1252,14 +1342,14 @@ export default function Indicadores() {
         <div className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <KpiCard
-              title="OTIF / Entregado"
+              title="ON TIME"
               value={`${serviceMetrics.otifPct}%`}
-              subtitle={`Corte: ${serviceMetrics.fechaCorte} (${serviceMetrics.statusCounts.ENTREGADO}/${serviceMetrics.total})`}
+              subtitle={`Corte: ${serviceMetrics.fechaCorte} (${serviceMetrics.onTimeCount}/${serviceMetrics.total})`}
               tone={Number(serviceMetrics.otifPct) >= 90 ? 'emerald' : 'amber'}
               icon={CheckCircle2}
             />
             <KpiCard
-              title="Incidencias Negativas"
+              title="No entregado"
               value={`${serviceMetrics.negativePct}%`}
               subtitle={`No salió: ${serviceMetrics.statusCounts['NO SALIO']} · Cerrado: ${serviceMetrics.statusCounts['L. CERRADO']} · Rech: ${serviceMetrics.statusCounts.RECHAZADO}`}
               tone={serviceMetrics.negativeTotal > 0 ? 'rose' : 'emerald'}
@@ -1304,7 +1394,7 @@ export default function Indicadores() {
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
-              <h3 className="text-sm font-black text-slate-800 mb-3">Cumplimiento (OTIF) por Cuenta</h3>
+              <h3 className="text-sm font-black text-slate-800 mb-3">Cumplimiento ON TIME por Cuenta</h3>
               {serviceMetrics.accountList.length === 0 ? (
                 <p className="text-xs text-slate-500 py-6 text-center">No hay datos cargados en Estatus Diario.</p>
               ) : (
@@ -1315,8 +1405,8 @@ export default function Indicadores() {
                         <th className="py-2 font-bold">Cuenta</th>
                         <th className="py-2 font-bold text-right">Total</th>
                         <th className="py-2 font-bold text-right">Entregado</th>
-                        <th className="py-2 font-bold text-right">Incidencias</th>
-                        <th className="py-2 font-bold text-right">OTIF</th>
+                        <th className="py-2 font-bold text-right">No entregado</th>
+                        <th className="py-2 font-bold text-right">ON TIME</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -1375,25 +1465,18 @@ export default function Indicadores() {
       {/* TAB 4: PLANIFICACIÓN Y PROCESOS */}
       {activeTab === 'procesos' && (
         <div className="space-y-5">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <KpiCard
               title={`Cambios en Planificación (${windowDays}d)`}
-              value={processMetrics.recentChangesCount}
-              subtitle="Modificaciones registradas en Histórico de Cambios"
-              tone={processMetrics.recentChangesCount > 30 ? 'amber' : 'blue'}
+              value={`${processMetrics.changesPct}%`}
+              subtitle={`${processMetrics.recentChangesCount} modif. de ${processMetrics.totalPlannedRoutesInRange} rutas planificadas`}
+              tone={Number(processMetrics.changesPct) > 15 ? 'amber' : 'blue'}
               icon={Layers}
-            />
-            <KpiCard
-              title="Rutas Cadena de Frío (RM)"
-              value={processMetrics.coldRoutesCount}
-              subtitle={`Congelado (C): ${processMetrics.ambCounts.C} · Refrigerado (R): ${processMetrics.ambCounts.R}`}
-              tone="blue"
-              icon={Snowflake}
             />
             <KpiCard
               title="Alertas Frío / Lavado Vencido"
               value={processMetrics.coldMismatchCount}
-              subtitle={`Evaluado sobre corte ${processMetrics.latestDateKey} (RM)`}
+              subtitle={`Evaluado sobre corte ${processMetrics.latestDateKey} (${processMetrics.coldRoutesCount} rutas frío RM)`}
               tone={processMetrics.coldMismatchCount > 0 ? 'rose' : 'emerald'}
               icon={AlertTriangle}
             />
