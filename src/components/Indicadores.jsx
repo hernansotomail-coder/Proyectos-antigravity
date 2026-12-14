@@ -40,7 +40,23 @@ function isVehicleRM(f) {
     .replace(/[\u0300-\u036f]/g, '')
     .trim()
     .toUpperCase();
-  return reg === 'RM' || reg.includes('METROPOLITANA') || reg.includes('SANTIAGO');
+  return (
+    reg === 'RM' ||
+    reg === 'R.M' ||
+    reg === 'R.M.' ||
+    reg === 'XIII' ||
+    reg.includes('METROPOLITANA') ||
+    reg.includes('SANTIAGO')
+  );
+}
+
+function isCamionRM(f) {
+  if (!isVehicleRM(f)) return false;
+  const t = String(f?.type || '').toLowerCase();
+  if (t.includes('tracto') || t.includes('rampla') || t.includes('semiremolque') || t.includes('semirremolque')) {
+    return false;
+  }
+  return true;
 }
 
 function getTruckCode(f) {
@@ -137,6 +153,7 @@ export default function Indicadores() {
   const [includeSaturdays, setIncludeSaturdays] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [estatusSnapshot, setEstatusSnapshot] = useState(null);
+  const [estatusHistList, setEstatusHistList] = useState([]);
   const [lastLoadedRange, setLastLoadedRange] = useState('');
 
   const fleetList = useFleetStore((s) => s.fleetList);
@@ -182,17 +199,23 @@ export default function Indicadores() {
         tasks.push(loadChangeHistory?.());
       }
 
-      // Leer 1 sola fila (__estatus_diario__) bajo demanda
+      // Leer corte actual (__estatus_diario__) + histórico liviano del rango (__estatus_hist__*)
       tasks.push(
         supabase
           .from('planning_assignments')
-          .select('assignments, updated_at')
-          .eq('fecha', '__estatus_diario__')
-          .maybeSingle()
+          .select('fecha, assignments, updated_at')
+          .or(`fecha.eq.__estatus_diario__,and(fecha.gte.__estatus_hist__${sIso},fecha.lte.__estatus_hist__${eIso})`)
           .then(({ data }) => {
-            if (data?.assignments) {
-              setEstatusSnapshot(data.assignments);
-            }
+            if (!Array.isArray(data)) return;
+            const hist = [];
+            data.forEach((row) => {
+              if (row.fecha === '__estatus_diario__' && row.assignments) {
+                setEstatusSnapshot(row.assignments);
+              } else if (String(row.fecha || '').startsWith('__estatus_hist__') && row.assignments) {
+                hist.push(row.assignments);
+              }
+            });
+            setEstatusHistList(hist);
           })
           .catch(() => {})
       );
@@ -240,10 +263,10 @@ export default function Indicadores() {
   };
 
   // ============================================================================
-  // 1. INDICADORES DE FLOTA Y CONTINUIDAD (SOLO REGIÓN METROPOLITANA - RM)
+  // 1. INDICADORES DE FLOTA Y CONTINUIDAD (SOLO CAMIONES EN RM)
   // ============================================================================
   const fleetMetrics = useMemo(() => {
-    const activeFleet = (fleetList || []).filter((f) => !isVehicleBaja(f) && isVehicleRM(f));
+    const activeFleet = (fleetList || []).filter((f) => !isVehicleBaja(f) && isCamionRM(f));
     const ownFleet = activeFleet.filter((f) => !isVehicleExternal(f));
     const extFleet = activeFleet.filter((f) => isVehicleExternal(f));
 
@@ -460,10 +483,21 @@ export default function Indicadores() {
     const totalAbsences = counts.Ausente + counts.Licencia;
     const absenteeismPct = totalRecords > 0 ? ((totalAbsences / totalRecords) * 100).toFixed(1) : '0.0';
 
-    // Cruce con planificación en la misma ventana: dependencia de externos
+    // Cruce con planificación en la misma ventana: porcentaje de utilización de externos
+    const fleetLookup = new Map();
+    (fleetList || []).forEach((f) => {
+      if (f.plate) fleetLookup.set(String(f.plate).trim().toUpperCase(), f);
+      if (f.internal_number) fleetLookup.set(String(f.internal_number).trim().toUpperCase(), f);
+    });
+    const extStaffRutSet = new Set(
+      (staffList || []).filter((s) => isStaffExternal(s)).map((s) => cleanRut(s.rut)).filter(Boolean)
+    );
+    const extStaffNameSet = new Set(
+      (staffList || []).filter((s) => isStaffExternal(s)).map((s) => cleanName(s.name)).filter(Boolean)
+    );
+
     let totalRoutes = 0;
     let extRoutes = 0;
-    let daysWithAvailableAndExternal = 0;
 
     Object.entries(transmittedAssignments || {}).forEach(([dateKey, routes]) => {
       if (!Array.isArray(routes)) return;
@@ -474,24 +508,27 @@ export default function Indicadores() {
         if (!isNaN(dObj.getTime()) && dObj.getDay() === 6) return;
       }
 
-      let dayExt = 0;
       routes.forEach((r) => {
         totalRoutes += 1;
+        const truckKey = String(r.patente || r.truck_plate || r.plate || r.camion || r.internal_number || '').trim().toUpperCase();
+        const truckObj = fleetLookup.get(truckKey);
+        const cRut = cleanRut(r.conductor_rut);
+        const cName = cleanName(r.conductor_name || r.conductor);
+
         const isExt = Boolean(
           r.isExternal ||
           r.tipo_flota === 'Externa' ||
           r.tipo_dotacion === 'Externa' ||
-          String(r.transportista || '').toUpperCase().includes('EXT')
+          String(r.transportista || '').toUpperCase().includes('EXT') ||
+          String(r.codigo_transportista || '').toUpperCase().includes('EXT') ||
+          (truckObj && isVehicleExternal(truckObj)) ||
+          (cRut && extStaffRutSet.has(cRut)) ||
+          (cName && extStaffNameSet.has(cName))
         );
         if (isExt) {
           extRoutes += 1;
-          dayExt += 1;
         }
       });
-
-      if (dayExt > 0 && (availableByDate[iso] || 0) > 0) {
-        daysWithAvailableAndExternal += 1;
-      }
     });
 
     const externalDependencyPct = totalRoutes > 0 ? ((extRoutes / totalRoutes) * 100).toFixed(1) : '0.0';
@@ -512,18 +549,40 @@ export default function Indicadores() {
       extRoutes,
       externalDependencyPct
     };
-  }, [staffList, attendanceList, transmittedAssignments, startDate, endDate, includeSaturdays]);
+  }, [staffList, fleetList, attendanceList, transmittedAssignments, startDate, endDate, includeSaturdays]);
 
   // ============================================================================
-  // 3. INDICADORES DE CUMPLIMIENTO Y SERVICIO (ESTATUS DIARIO + TIENDAS CRÍTICAS)
+  // 3. INDICADORES DE CUMPLIMIENTO Y SERVICIO (ESTATUS DIARIO + HISTÓRICO RANGO)
   // ============================================================================
   const serviceMetrics = useMemo(() => {
-    const pd = estatusSnapshot?.processedData;
-    const rep1Candidate = pd?.rep1?.matrix || pd?.rep1;
-    const isPivotObj = pd && !Array.isArray(pd) && Array.isArray(rep1Candidate);
-    const rep1Rows = isPivotObj ? rep1Candidate : [];
-    const flatRows = Array.isArray(pd) ? pd : [];
-    const redespachosList = pd && !Array.isArray(pd) && Array.isArray(pd.redespachosList) ? pd.redespachosList : [];
+    const filteredHist = (estatusHistList || []).filter((h) => {
+      const iso = h?.fechaIso;
+      if (!iso) return false;
+      if (!includeSaturdays) {
+        const dObj = new Date(`${iso}T12:00:00`);
+        if (!isNaN(dObj.getTime()) && dObj.getDay() === 6) return false;
+      }
+      return iso >= startDate && iso <= endDate;
+    });
+
+    const snapshotsToUse = filteredHist.length > 0
+      ? filteredHist.map((h) => ({
+          rep1Rows: Array.isArray(h.rep1Matrix) ? h.rep1Matrix : [],
+          flatRows: [],
+          redespachosList: Array.isArray(h.redespachosList) ? h.redespachosList : [],
+          fechaLabel: h.fechaCorte || h.fechaIso
+        }))
+      : (() => {
+          const pd = estatusSnapshot?.processedData;
+          const rep1Candidate = pd?.rep1?.matrix || pd?.rep1;
+          const isPivotObj = pd && !Array.isArray(pd) && Array.isArray(rep1Candidate);
+          return pd ? [{
+            rep1Rows: isPivotObj ? rep1Candidate : [],
+            flatRows: Array.isArray(pd) ? pd : [],
+            redespachosList: pd && !Array.isArray(pd) && Array.isArray(pd.redespachosList) ? pd.redespachosList : [],
+            fechaLabel: estatusSnapshot?.fechaCorte || pd?.fechaCorteDmy || 'Sin corte cargado'
+          }] : [];
+        })();
 
     const statusCounts = {
       ENTREGADO: 0,
@@ -541,67 +600,77 @@ export default function Indicadores() {
 
     const byAccount = {};
     let total = 0;
+    const allRedespachos = [];
+    const allFlatRows = [];
 
-    if (isPivotObj) {
-      rep1Rows.forEach((r) => {
-        const cuenta = r.Cuenta || r.cuenta || 'MULTIRUTEO';
-        if (String(cuenta).toLowerCase() === 'total general') return;
+    snapshotsToUse.forEach((snap) => {
+      if (snap.redespachosList.length > 0) allRedespachos.push(...snap.redespachosList);
+      if (snap.flatRows.length > 0) allFlatRows.push(...snap.flatRows);
 
-        const rowTotal = Number(r['Total general'] || 0);
-        const ent = Number(r['ENTREGADO'] || 0);
-        const enPunto = Number(r['EN EL PUNTO'] || 0);
-        const enRuta = Number(r['EN RUTA'] || 0);
-        const cdc = Number(r['CDC'] || 0);
-        const segVuelta = Number(r['2DA VUELTA'] || 0);
-        const redesp = Number(r['REDESPACHO'] || 0);
-        const noSalio = Number(r['NO SALIO'] || 0);
-        const lCerrado = Number(r['L. CERRADO'] || 0);
-        const rechazado = Number(r['RECHAZADO'] || 0);
-        const parcial = Number(r['PARCIAL'] || 0);
-        const retornando = Number(r['RETORNANDO'] || 0);
+      if (snap.rep1Rows.length > 0) {
+        snap.rep1Rows.forEach((r) => {
+          const cuenta = r.Cuenta || r.cuenta || 'MULTIRUTEO';
+          if (String(cuenta).toLowerCase() === 'total general') return;
 
-        total += rowTotal;
-        statusCounts.ENTREGADO += ent;
-        statusCounts['EN EL PUNTO'] += enPunto;
-        statusCounts['EN RUTA'] += enRuta;
-        statusCounts.CDC += cdc;
-        statusCounts['2DA VUELTA'] += segVuelta;
-        statusCounts.REDESPACHO += redesp;
-        statusCounts['NO SALIO'] += noSalio;
-        statusCounts['L. CERRADO'] += lCerrado;
-        statusCounts.RECHAZADO += rechazado;
-        statusCounts.PARCIAL += parcial;
-        statusCounts.RETORNANDO += retornando;
+          const rowTotal = Number(r['Total general'] || 0);
+          const ent = Number(r['ENTREGADO'] || 0);
+          const enPunto = Number(r['EN EL PUNTO'] || 0);
+          const enRuta = Number(r['EN RUTA'] || 0);
+          const cdc = Number(r['CDC'] || 0);
+          const segVuelta = Number(r['2DA VUELTA'] || 0);
+          const redesp = Number(r['REDESPACHO'] || 0);
+          const noSalio = Number(r['NO SALIO'] || 0);
+          const lCerrado = Number(r['L. CERRADO'] || 0);
+          const rechazado = Number(r['RECHAZADO'] || 0);
+          const parcial = Number(r['PARCIAL'] || 0);
+          const retornando = Number(r['RETORNANDO'] || 0);
 
-        const neg = noSalio + lCerrado + rechazado + parcial + retornando;
-        byAccount[cuenta] = {
-          cuenta,
-          total: rowTotal,
-          entregado: ent,
-          incidencias: neg,
-          segundaVuelta: segVuelta + redesp
-        };
-      });
-    } else {
-      total = flatRows.length;
-      flatRows.forEach((r) => {
-        const cuenta = r.Cuenta || r.cuenta || 'MULTIRUTEO';
-        const estado = String(r.Estado || r.estado || '').trim().toUpperCase();
-        if (statusCounts[estado] !== undefined) statusCounts[estado] += 1;
+          total += rowTotal;
+          statusCounts.ENTREGADO += ent;
+          statusCounts['EN EL PUNTO'] += enPunto;
+          statusCounts['EN RUTA'] += enRuta;
+          statusCounts.CDC += cdc;
+          statusCounts['2DA VUELTA'] += segVuelta;
+          statusCounts.REDESPACHO += redesp;
+          statusCounts['NO SALIO'] += noSalio;
+          statusCounts['L. CERRADO'] += lCerrado;
+          statusCounts.RECHAZADO += rechazado;
+          statusCounts.PARCIAL += parcial;
+          statusCounts.RETORNANDO += retornando;
 
-        if (!byAccount[cuenta]) {
-          byAccount[cuenta] = { cuenta, total: 0, entregado: 0, incidencias: 0, segundaVuelta: 0 };
-        }
-        byAccount[cuenta].total += 1;
-        if (estado === 'ENTREGADO') byAccount[cuenta].entregado += 1;
-        if (['NO SALIO', 'L. CERRADO', 'RECHAZADO', 'PARCIAL', 'RETORNANDO'].includes(estado)) {
-          byAccount[cuenta].incidencias += 1;
-        }
-        if (estado === '2DA VUELTA' || estado.includes('REDESPACHO')) {
-          byAccount[cuenta].segundaVuelta += 1;
-        }
-      });
-    }
+          const neg = noSalio + lCerrado + rechazado + parcial + retornando;
+          if (!byAccount[cuenta]) {
+            byAccount[cuenta] = { cuenta, total: 0, entregado: 0, incidencias: 0, segundaVuelta: 0 };
+          }
+          byAccount[cuenta].total += rowTotal;
+          byAccount[cuenta].entregado += ent;
+          byAccount[cuenta].incidencias += neg;
+          byAccount[cuenta].segundaVuelta += segVuelta + redesp;
+        });
+      } else {
+        total += snap.flatRows.length;
+        snap.flatRows.forEach((r) => {
+          const cuenta = r.Cuenta || r.cuenta || 'MULTIRUTEO';
+          const estado = String(r.Estado || r.estado || '').trim().toUpperCase();
+          if (statusCounts[estado] !== undefined) statusCounts[estado] += 1;
+
+          if (!byAccount[cuenta]) {
+            byAccount[cuenta] = { cuenta, total: 0, entregado: 0, incidencias: 0, segundaVuelta: 0 };
+          }
+          byAccount[cuenta].total += 1;
+          if (estado === 'ENTREGADO') byAccount[cuenta].entregado += 1;
+          if (['NO SALIO', 'L. CERRADO', 'RECHAZADO', 'PARCIAL', 'RETORNANDO'].includes(estado)) {
+            byAccount[cuenta].incidencias += 1;
+          }
+          if (estado === '2DA VUELTA' || estado.includes('REDESPACHO')) {
+            byAccount[cuenta].segundaVuelta += 1;
+          }
+        });
+      }
+    });
+
+    const redespachosList = allRedespachos;
+    const flatRows = allFlatRows;
 
     const criticalNormSet = new Set(
       (tiendasCriticas || []).map((t) => normalizeDestino(t.destino)).filter(Boolean)
@@ -670,7 +739,10 @@ export default function Indicadores() {
       .sort((a, b) => b.total - a.total);
 
     return {
-      fechaCorte: estatusSnapshot?.fechaCorte || pd?.fechaCorteDmy || 'Sin corte cargado',
+      fechaCorte: filteredHist.length > 0
+        ? `${filteredHist.length} día(s) (${startDate} → ${endDate})`
+        : (estatusSnapshot?.fechaCorte || estatusSnapshot?.processedData?.fechaCorteDmy || 'Sin corte cargado'),
+      hasHistoricalDays: filteredHist.length > 0,
       total,
       statusCounts,
       otifPct,
@@ -681,7 +753,7 @@ export default function Indicadores() {
       topIncidentDestinations,
       criticalIncidents: criticalIncidents.slice(0, 15)
     };
-  }, [estatusSnapshot, tiendasCriticas]);
+  }, [estatusHistList, estatusSnapshot, tiendasCriticas, startDate, endDate, includeSaturdays]);
 
   // ============================================================================
   // 4. INDICADORES DE PLANIFICACIÓN Y PROCESOS INTERNOS
@@ -775,7 +847,9 @@ export default function Indicadores() {
           daySum += vol;
         }
       });
-      dayM3.push({ iso, m3: Number(daySum.toFixed(1)), dayClients });
+      if (daySum > 0) {
+        dayM3.push({ iso, m3: Number(daySum.toFixed(1)), dayClients });
+      }
     });
 
     dayM3.sort((a, b) => a.iso.localeCompare(b.iso));
@@ -885,7 +959,7 @@ export default function Indicadores() {
               <h1 className="text-xl font-black text-slate-900 tracking-tight">Centro de Indicadores de Gestión</h1>
               <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
                 <Zap className="w-3.5 h-3.5 text-emerald-600" />
-                Modo bajo consumo: cálculo en memoria con ventana acotada, sin polling en segundo plano.
+                Mostrando: <strong className="text-slate-700">{startDate}</strong> → <strong className="text-slate-700">{endDate}</strong> ({windowDays} {windowDays === 1 ? 'día' : 'días'}{!includeSaturdays ? ', sin sábados' : ''})
               </p>
             </div>
           </div>
@@ -1102,7 +1176,7 @@ export default function Indicadores() {
               icon={Users}
             />
             <KpiCard
-              title="Dependencia Externa"
+              title="Utilización de Externos"
               value={`${staffMetrics.externalDependencyPct}%`}
               subtitle={`${staffMetrics.extRoutes} rutas externas de ${staffMetrics.totalRoutes} en ventana`}
               tone={Number(staffMetrics.externalDependencyPct) > 25 ? 'amber' : 'emerald'}
@@ -1318,58 +1392,60 @@ export default function Indicadores() {
             />
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {/* Gráfico 1: Barras Combinadas (Apiladas) por Cliente */}
+          <div className="grid grid-cols-1 gap-5">
+            {/* Gráfico 1: Barras Combinadas (Apiladas) por Cliente - Tamaño Grande */}
             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="text-sm font-black text-slate-800">Rutas por Cliente (% Entregado + Redespacho)</h3>
-                <div className="flex items-center gap-3 text-[11px] font-bold">
-                  <span className="flex items-center gap-1 text-emerald-700"><span className="w-2.5 h-2.5 rounded-xs bg-emerald-500 inline-block" /> Entregado</span>
-                  <span className="flex items-center gap-1 text-amber-700"><span className="w-2.5 h-2.5 rounded-xs bg-amber-500 inline-block" /> Redespacho</span>
+                <div className="flex items-center gap-3 text-xs font-bold">
+                  <span className="flex items-center gap-1.5 text-emerald-700"><span className="w-3 h-3 rounded-xs bg-emerald-500 inline-block" /> Entregado</span>
+                  <span className="flex items-center gap-1.5 text-amber-700"><span className="w-3 h-3 rounded-xs bg-amber-500 inline-block" /> Redespacho</span>
                 </div>
               </div>
               {serviceMetrics.accountList.length === 0 ? (
-                <p className="text-xs text-slate-500 py-6 text-center">Sin datos de Estatus Diario para comparar clientes.</p>
+                <p className="text-xs text-slate-500 py-8 text-center">Sin datos de Estatus Diario para comparar clientes.</p>
               ) : (
                 <div className="overflow-x-auto">
-                  <svg viewBox="0 0 460 225" className="w-full h-56">
+                  <svg viewBox="0 0 820 270" className="w-full h-72 min-w-[600px]">
                     {[0, 25, 50, 75, 100].map((tick) => {
-                      const y = 185 - (tick * 1.5);
+                      const y = 220 - (tick * 1.85);
                       return (
                         <g key={tick}>
-                          <line x1="34" y1={y} x2="450" y2={y} stroke="#e2e8f0" strokeDasharray="3 3" />
-                          <text x="28" y={y + 3} textAnchor="end" fontSize="9" fill="#64748b">{tick}%</text>
+                          <line x1="42" y1={y} x2="805" y2={y} stroke="#e2e8f0" strokeDasharray="3 3" />
+                          <text x="35" y={y + 4} textAnchor="end" fontSize="11" fill="#64748b">{tick}%</text>
                         </g>
                       );
                     })}
-                    {serviceMetrics.accountList.slice(0, 7).map((a, idx) => {
-                      const colW = 58;
-                      const x = 48 + idx * colW;
+                    {serviceMetrics.accountList.slice(0, 10).map((a, idx, arr) => {
+                      const colW = 750 / Math.max(arr.length, 1);
+                      const barW = Math.min(44, colW * 0.55);
+                      const xCenter = 55 + idx * colW + colW / 2;
+                      const x = xCenter - barW / 2;
                       const entPct = Math.min(100, Number(a.otif));
                       const redPct = Math.min(100 - entPct, Number(a.redespachoPct));
-                      const entH = entPct * 1.5;
-                      const redH = redPct * 1.5;
-                      const topY = 185 - entH - redH;
+                      const entH = entPct * 1.85;
+                      const redH = redPct * 1.85;
+                      const topY = 220 - entH - redH;
                       return (
                         <g key={a.cuenta}>
-                          {/* Base: Entregado */}
-                          <rect x={x} y={185 - entH} width="28" height={entH} rx="2" fill="#10b981" />
-                          {entH >= 16 && (
-                            <text x={x + 14} y={185 - entH / 2 + 3} textAnchor="middle" fontSize="8" fontWeight="bold" fill="#ffffff">
+                          {entH > 0 && (
+                            <rect x={x} y={220 - entH} width={barW} height={entH} rx="3" fill="#10b981" />
+                          )}
+                          {Math.round(entPct) > 0 && entH >= 18 && (
+                            <text x={xCenter} y={220 - entH / 2 + 4} textAnchor="middle" fontSize="10" fontWeight="bold" fill="#ffffff">
                               {Math.round(entPct)}%
                             </text>
                           )}
-                          {/* Combinado encima: Redespacho */}
                           {redH > 0 && (
-                            <rect x={x} y={topY} width="28" height={redH} rx="2" fill="#f59e0b" />
+                            <rect x={x} y={topY} width={barW} height={redH} rx="3" fill="#f59e0b" />
                           )}
-                          {Number(a.redespachoPct) > 0 && (
-                            <text x={x + 14} y={topY - 4} textAnchor="middle" fontSize="8" fontWeight="bold" fill="#b45309">
+                          {Math.round(Number(a.redespachoPct)) > 0 && (
+                            <text x={xCenter} y={topY - 5} textAnchor="middle" fontSize="10" fontWeight="bold" fill="#b45309">
                               {Math.round(Number(a.redespachoPct))}%
                             </text>
                           )}
-                          <text x={x + 14} y="202" textAnchor="middle" fontSize="9" fontWeight="bold" fill="#334155">
-                            {String(a.cuenta).slice(0, 8)}
+                          <text x={xCenter} y="242" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#334155">
+                            {String(a.cuenta).slice(0, 11)}
                           </text>
                         </g>
                       );
@@ -1383,65 +1459,69 @@ export default function Indicadores() {
             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="text-sm font-black text-slate-800">Demanda m³ y Línea de Tendencia</h3>
-                <span className={`px-2 py-0.5 rounded-full text-[11px] font-black ${
+                <span className={`px-2.5 py-1 rounded-full text-xs font-black ${
                   Number(processMetrics.m3TrendPct) >= 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
                 }`}>
                   {Number(processMetrics.m3TrendPct) >= 0 ? '↗ +' : '↘ '}{processMetrics.m3TrendPct}% tendencia
                 </span>
               </div>
               {processMetrics.dayM3.length === 0 ? (
-                <p className="text-xs text-slate-500 py-6 text-center">Sin datos de volumen (m³) en la ventana seleccionada.</p>
+                <p className="text-xs text-slate-500 py-8 text-center">Sin datos de volumen (m³) en la ventana seleccionada.</p>
               ) : (
                 <div className="space-y-4">
-                  <svg viewBox="0 0 460 135" className="w-full h-36">
-                    {(() => {
-                      const slice = processMetrics.dayM3.slice(-10);
-                      const maxM3 = Math.max(...slice.map((d) => d.m3), 1);
-                      const step = 420 / Math.max(slice.length, 1);
-                      const points = slice.map((d, i) => {
-                        const barH = Math.max(4, (d.m3 / maxM3) * 82);
-                        const xCenter = 20 + i * step + step / 2;
-                        const yTop = 108 - barH;
-                        return { xCenter, yTop, barH, d };
-                      });
-                      const trendColor = Number(processMetrics.m3TrendPct) >= 0 ? '#10b981' : '#ef4444';
-                      const polylinePts = points.map((p) => `${p.xCenter},${p.yTop}`).join(' ');
+                  <div className="overflow-x-auto">
+                    <svg viewBox="0 0 820 225" className="w-full h-60 min-w-[600px]">
+                      {(() => {
+                        const slice = processMetrics.dayM3.slice(-15);
+                        const maxM3 = Math.max(...slice.map((d) => d.m3), 1);
+                        const step = 760 / Math.max(slice.length, 1);
+                        const points = slice.map((d, i) => {
+                          const barH = Math.max(8, (d.m3 / maxM3) * 150);
+                          const xCenter = 30 + i * step + step / 2;
+                          const yTop = 185 - barH;
+                          return { xCenter, yTop, barH, d };
+                        });
+                        const trendColor = Number(processMetrics.m3TrendPct) >= 0 ? '#10b981' : '#ef4444';
+                        const polylinePts = points.map((p) => `${p.xCenter},${p.yTop}`).join(' ');
 
-                      return (
-                        <g>
-                          <line x1="15" y1="108" x2="445" y2="108" stroke="#cbd5e1" />
-                          {points.map((p, i) => {
-                            const w = Math.max(12, step - 12);
-                            const x = p.xCenter - w / 2;
-                            return (
-                              <g key={p.d.iso}>
-                                <rect x={x} y={p.yTop} width={w} height={p.barH} rx="3" fill="#2563eb" fillOpacity="0.85" />
-                                <text x={p.xCenter} y={p.yTop - 5} textAnchor="middle" fontSize="8" fontWeight="bold" fill="#1e3a8a">
-                                  {Math.round(p.d.m3)}
-                                </text>
-                                <text x={p.xCenter} y="123" textAnchor="middle" fontSize="8" fill="#64748b">
-                                  {p.d.iso.slice(8, 10)}/{p.d.iso.slice(5, 7)}
-                                </text>
-                              </g>
-                            );
-                          })}
-                          {points.length > 1 && (
-                            <polyline
-                              fill="none"
-                              stroke={trendColor}
-                              strokeWidth="2.5"
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              points={polylinePts}
-                            />
-                          )}
-                          {points.map((p) => (
-                            <circle key={`dot-${p.d.iso}`} cx={p.xCenter} cy={p.yTop} r="3" fill={trendColor} stroke="#ffffff" strokeWidth="1" />
-                          ))}
-                        </g>
-                      );
-                    })()}
-                  </svg>
+                        return (
+                          <g>
+                            <line x1="25" y1="185" x2="795" y2="185" stroke="#cbd5e1" />
+                            {points.map((p) => {
+                              const w = Math.min(38, Math.max(16, step - 14));
+                              const x = p.xCenter - w / 2;
+                              return (
+                                <g key={p.d.iso}>
+                                  <rect x={x} y={p.yTop} width={w} height={p.barH} rx="4" fill="#2563eb" fillOpacity="0.85" />
+                                  {Math.round(p.d.m3) > 0 && (
+                                    <text x={p.xCenter} y={p.yTop - 7} textAnchor="middle" fontSize="11" fontWeight="bold" fill="#1e3a8a">
+                                      {Math.round(p.d.m3)} m³
+                                    </text>
+                                  )}
+                                  <text x={p.xCenter} y="205" textAnchor="middle" fontSize="11" fontWeight="semibold" fill="#64748b">
+                                    {p.d.iso.slice(8, 10)}/{p.d.iso.slice(5, 7)}
+                                  </text>
+                                </g>
+                              );
+                            })}
+                            {points.length > 1 && (
+                              <polyline
+                                fill="none"
+                                stroke={trendColor}
+                                strokeWidth="3"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                                points={polylinePts}
+                              />
+                            )}
+                            {points.map((p) => (
+                              <circle key={`dot-${p.d.iso}`} cx={p.xCenter} cy={p.yTop} r="4" fill={trendColor} stroke="#ffffff" strokeWidth="1.5" />
+                            ))}
+                          </g>
+                        );
+                      })()}
+                    </svg>
+                  </div>
 
                   <div className="pt-2 border-t border-slate-100">
                     <p className="text-[11px] font-bold text-slate-500 uppercase mb-2">Clientes con Mayor Crecimiento en m³</p>

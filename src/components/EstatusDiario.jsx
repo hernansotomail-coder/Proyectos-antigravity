@@ -1291,6 +1291,26 @@ export default function EstatusDiario() {
 
         if (upsertErr) throw upsertErr;
 
+        // Guardar resumen diario liviano para consultas históricas por rango en Indicadores
+        if (isoTarget) {
+          supabase
+            .from('planning_assignments')
+            .upsert({
+              fecha: `__estatus_hist__${isoTarget}`,
+              assignments: {
+                fechaCorte: payload.fechaCorte,
+                fechaIso: isoTarget,
+                rep1Matrix: dataToSave.rep1?.matrix || [],
+                redespachosList: dataToSave.redespachosList || [],
+                totalRegistros: dataToSave.totalRegistros || 0,
+                savedAt: nowIso
+              },
+              updated_at: nowIso
+            }, { onConflict: 'fecha' })
+            .then(() => {})
+            .catch(() => {});
+        }
+
         // Emitir evento Broadcast en tiempo real a todos los demás computadores conectados
         if (channelRef.current) {
           try {
