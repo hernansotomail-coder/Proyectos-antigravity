@@ -275,7 +275,7 @@ export default function Indicadores() {
       .map((f) => ({
         code: getTruckCode(f),
         plate: f.plate,
-        operation: f.operation || '-',
+        vehicleType: f.type || '-',
         days: getVehicleTallerDays(f) ?? 0
       }))
       .sort((a, b) => b.days - a.days);
@@ -1214,7 +1214,7 @@ export default function Indicadores() {
                     <thead>
                       <tr className="border-b border-slate-100 text-slate-500 text-left">
                         <th className="py-2 font-bold">Código</th>
-                        <th className="py-2 font-bold">Operación</th>
+                        <th className="py-2 font-bold">Tipo de vehículo</th>
                         <th className="py-2 font-bold text-right">Días</th>
                       </tr>
                     </thead>
@@ -1222,7 +1222,7 @@ export default function Indicadores() {
                       {fleetMetrics.tallerDetails.map((t) => (
                         <tr key={`${t.code}-${t.plate}`}>
                           <td className="py-2 font-bold text-slate-800">{t.code}</td>
-                          <td className="py-2 text-slate-600">{t.operation}</td>
+                          <td className="py-2 text-slate-600">{t.vehicleType}</td>
                           <td className="py-2 text-right font-black text-amber-700">{t.days} d</td>
                         </tr>
                       ))}
