@@ -336,16 +336,62 @@ export default function Indicadores() {
     const startIso = startDate;
     const endIso = endDate;
 
-    const ownStaff = (staffList || []).filter((s) => !isStaffExternal(s) && s.status === 'Activo');
+    const cleanRut = (r) => String(r || '').replace(/[^0-9kK]/g, '').toUpperCase();
+    const cleanName = (n) => String(n || '').trim().toUpperCase();
+
+    const ownStaff = (staffList || []).filter(
+      (s) => !isStaffExternal(s) && String(s.status || 'Activo').trim().toLowerCase() !== 'inactivo'
+    );
     const ownStaffMap = new Map(ownStaff.map((s) => [s.id, s]));
 
-    const windowAttendance = (attendanceList || []).filter((a) => {
-      if (a.date < startIso || a.date > endIso || !ownStaffMap.has(a.staff_id)) return false;
+    // Indexar asistencia explícita normalizando fecha a YYYY-MM-DD
+    const explicitKeySet = new Set();
+    const windowAttendance = [];
+
+    (attendanceList || []).forEach((a) => {
+      const iso = String(a.date || '').slice(0, 10);
+      if (!iso || iso < startIso || iso > endIso || !ownStaffMap.has(a.staff_id)) return;
       if (!includeSaturdays) {
-        const dObj = new Date(`${a.date}T12:00:00`);
-        if (!isNaN(dObj.getTime()) && dObj.getDay() === 6) return false;
+        const dObj = new Date(`${iso}T12:00:00`);
+        if (!isNaN(dObj.getTime()) && dObj.getDay() === 6) return;
       }
-      return true;
+      explicitKeySet.add(`${a.staff_id}:::${iso}`);
+      windowAttendance.push({ ...a, date: iso });
+    });
+
+    // Respaldo igual que Dashboard.jsx: si no hay fila explícita en attendance pero tiene ruta en transmittedAssignments, contar como Trabajado
+    Object.entries(transmittedAssignments || {}).forEach(([dateKey, routes]) => {
+      if (!Array.isArray(routes)) return;
+      const iso = dmyToIso(dateKey);
+      if (!iso || iso < startIso || iso > endIso) return;
+      if (!includeSaturdays) {
+        const dObj = new Date(`${iso}T12:00:00`);
+        if (!isNaN(dObj.getTime()) && dObj.getDay() === 6) return;
+      }
+      routes.forEach((r) => {
+        if (!r.ruta && !r.route && !r.patente && !r.camion) return;
+        const cRut = cleanRut(r.conductor_rut);
+        const cName = cleanName(r.conductor_name || r.conductor);
+        const a1Rut = cleanRut(r.aux1_rut);
+        const a1Name = cleanName(r.aux1_name);
+        const a2Rut = cleanRut(r.aux2_rut);
+        const a2Name = cleanName(r.aux2_name);
+
+        ownStaff.forEach((s) => {
+          const k = `${s.id}:::${iso}`;
+          if (explicitKeySet.has(k)) return;
+          const sRut = cleanRut(s.rut);
+          const sName = cleanName(s.name);
+          const matched =
+            (cRut && sRut === cRut) || (cName && sName === cName) ||
+            (a1Rut && sRut === a1Rut) || (a1Name && sName === a1Name) ||
+            (a2Rut && sRut === a2Rut) || (a2Name && sName === a2Name);
+          if (matched) {
+            explicitKeySet.add(k);
+            windowAttendance.push({ staff_id: s.id, date: iso, service_type: 'Trabajado' });
+          }
+        });
+      });
     });
 
     const counts = {
@@ -473,10 +519,11 @@ export default function Indicadores() {
   // ============================================================================
   const serviceMetrics = useMemo(() => {
     const pd = estatusSnapshot?.processedData;
-    const isPivotObj = pd && !Array.isArray(pd) && Array.isArray(pd.rep1);
-    const rep1Rows = isPivotObj ? pd.rep1 : [];
+    const rep1Candidate = pd?.rep1?.matrix || pd?.rep1;
+    const isPivotObj = pd && !Array.isArray(pd) && Array.isArray(rep1Candidate);
+    const rep1Rows = isPivotObj ? rep1Candidate : [];
     const flatRows = Array.isArray(pd) ? pd : [];
-    const redespachosList = isPivotObj && Array.isArray(pd.redespachosList) ? pd.redespachosList : [];
+    const redespachosList = pd && !Array.isArray(pd) && Array.isArray(pd.redespachosList) ? pd.redespachosList : [];
 
     const statusCounts = {
       ENTREGADO: 0,
@@ -707,14 +754,26 @@ export default function Indicadores() {
         const truck = fleetByKey.get(key);
         if (truck && !isVehicleRM(truck)) return;
 
-        const vol = parseFloat(String(r.volumen ?? r.m3 ?? r.volumenM3 ?? 0).replace(',', '.')) || 0;
-        if (vol <= 0) return;
-
-        const client = getBriefingOperation(r) || r.cliente || 'Otros';
-        m3ByClient[client] = (m3ByClient[client] || 0) + vol;
-        dayClients[client] = (dayClients[client] || 0) + vol;
-        totalM3 += vol;
-        daySum += vol;
+        const paradas = Array.isArray(r.paradas) ? r.paradas : [];
+        if (paradas.length > 0) {
+          paradas.forEach((p) => {
+            const vol = parseFloat(String(p.volumen ?? p.m3 ?? p.volumenM3 ?? 0).replace(',', '.')) || 0;
+            if (vol <= 0) return;
+            const client = getBriefingOperation(p) || getBriefingOperation(r) || p.cliente || r.cliente || 'Otros';
+            m3ByClient[client] = (m3ByClient[client] || 0) + vol;
+            dayClients[client] = (dayClients[client] || 0) + vol;
+            totalM3 += vol;
+            daySum += vol;
+          });
+        } else {
+          const vol = parseFloat(String(r.volumen ?? r.m3 ?? r.volumenM3 ?? 0).replace(',', '.')) || 0;
+          if (vol <= 0) return;
+          const client = getBriefingOperation(r) || r.cliente || 'Otros';
+          m3ByClient[client] = (m3ByClient[client] || 0) + vol;
+          dayClients[client] = (dayClients[client] || 0) + vol;
+          totalM3 += vol;
+          daySum += vol;
+        }
       });
       dayM3.push({ iso, m3: Number(daySum.toFixed(1)), dayClients });
     });

@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { supabase } from '../lib/supabase';
 import { toast } from 'sonner';
+import { usePlanningStore } from './planningStore';
+import { useStaffStore } from './staffStore';
 
 export const useAttendanceStore = create((set, get) => ({
   attendanceList: [],
@@ -88,6 +90,22 @@ export const useAttendanceStore = create((set, get) => ({
         .upsert(attendanceRecords, { onConflict: 'staff_id,date' });
 
       if (error) throw error;
+
+      // Si algún trabajador quedó marcado como "Ausente", liberar su ruta asignada ese día y reflejar en Estatus Diario
+      const absentRecords = attendanceRecords.filter((r) => r.service_type === 'Ausente');
+      if (absentRecords.length > 0) {
+        const staffList = useStaffStore.getState().staffList || [];
+        const unassign = usePlanningStore.getState().unassignWorkerByAbsence;
+        if (unassign) {
+          await Promise.all(
+            absentRecords.map((rec) => {
+              const st = staffList.find((s) => s.id === rec.staff_id);
+              return st ? unassign(rec.date, st) : Promise.resolve(false);
+            })
+          );
+        }
+      }
+
       toast.success(`${attendanceRecords.length} registros guardados exitosamente`);
       return true;
     } catch (err) {
@@ -131,6 +149,16 @@ export const useAttendanceStore = create((set, get) => ({
         .upsert(records, { onConflict: 'staff_id,date' });
 
       if (error) throw error;
+
+      if (serviceType === 'Ausente' && records.length > 0) {
+        const staffList = useStaffStore.getState().staffList || [];
+        const st = staffList.find((s) => s.id === staffId);
+        const unassign = usePlanningStore.getState().unassignWorkerByAbsence;
+        if (st && unassign) {
+          await Promise.all(records.map((rec) => unassign(rec.date, st)));
+        }
+      }
+
       toast.success(`Se asignó ${serviceType} desde ${startDate} hasta ${endDate}`);
       return true;
     } catch (err) {

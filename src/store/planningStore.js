@@ -2231,6 +2231,84 @@ export const usePlanningStore = create((set, get) => ({
     return true;
   },
 
+  // DESASIGNAR CONDUCTOR O AUXILIAR AUTOMÁTICAMENTE AL MARCAR "AUSENTE"
+  unassignWorkerByAbsence: async (isoDate, staffObj) => {
+    if (!isoDate || !staffObj) return false;
+    const cleanIso = String(isoDate).slice(0, 10);
+    const parts = cleanIso.split('-');
+    const dmy = parts.length === 3 && parts[0].length === 4 ? `${parts[2]}-${parts[1]}-${parts[0]}` : cleanIso;
+    const cleanFecha = normalizeDate(dmy) || dmy;
+
+    const { transmittedAssignments } = get();
+    const targetKey = Object.keys(transmittedAssignments || {}).find(
+      (k) => normalizeDate(k) === cleanFecha || k === cleanFecha
+    );
+    if (!targetKey) return false;
+
+    const currentRows = transmittedAssignments[targetKey];
+    if (!Array.isArray(currentRows) || currentRows.length === 0) return false;
+
+    const cleanRut = (r) => String(r || '').replace(/[^0-9kK]/g, '').toUpperCase();
+    const cleanName = (n) => String(n || '').trim().toUpperCase();
+    const sRut = cleanRut(staffObj.rut);
+    const sName = cleanName(staffObj.name);
+    if (!sRut && !sName) return false;
+
+    const isMatch = (rutVal, nameVal) => {
+      const r = cleanRut(rutVal);
+      const n = cleanName(nameVal);
+      return Boolean((sRut && r && r === sRut) || (sName && n && n === sName));
+    };
+
+    let modifiedCount = 0;
+    const updatedRows = currentRows.map((row) => {
+      let changed = false;
+      const next = { ...row };
+
+      if (isMatch(row.conductor_rut, row.conductor_name) || (!row.conductor_name && isMatch(row.conductor_rut, row.conductor))) {
+        next.conductor_name = '';
+        next.conductor_rut = '';
+        next.conductor = '';
+        next.conductor_id = null;
+        changed = true;
+      }
+      if (isMatch(row.aux1_rut, row.aux1_name)) {
+        next.aux1_name = '';
+        next.aux1_rut = '';
+        next.aux1_id = null;
+        changed = true;
+      }
+      if (isMatch(row.aux2_rut, row.aux2_name)) {
+        next.aux2_name = '';
+        next.aux2_rut = '';
+        next.aux2_id = null;
+        changed = true;
+      }
+      if (row.auxiliar && sName && cleanName(row.auxiliar).includes(sName)) {
+        const remaining = [next.aux1_name, next.aux2_name].filter(Boolean).join(' / ');
+        next.auxiliar = remaining;
+        changed = true;
+      }
+
+      if (changed) modifiedCount += 1;
+      return next;
+    });
+
+    if (modifiedCount === 0) return false;
+
+    const updatedMap = { ...transmittedAssignments, [targetKey]: updatedRows };
+    persistAssignments(updatedMap);
+    const synced = syncHistoryAndSavedForDate(get(), targetKey, updatedRows);
+    set({
+      transmittedAssignments: updatedMap,
+      ...synced
+    });
+
+    await persistAssignmentsToDb(targetKey, updatedRows, true);
+    toast.info(`Se liberó la asignación de ${staffObj.name} (${targetKey}) por estado Ausente y se actualizó Estatus Diario.`);
+    return true;
+  },
+
   // TRANSMITIR RUTAS ESPECIALES A DISPONIBILIZACIÓN
   transmitSpecialRoutes: async (fecha, specialRoutes) => {
     if (!specialRoutes || !Array.isArray(specialRoutes) || specialRoutes.length === 0) {
