@@ -4,7 +4,7 @@ import {
   Users, UserCog, CalendarClock, LayoutDashboard, Menu, X, 
   LogOut, ChevronDown, ChevronRight, ChevronLeft, Truck, Key, Layers, 
   FileText, FileSpreadsheet, History, Shield, ShieldCheck, Wrench, Send, BookOpen,
-  BarChart3, Zap
+  BarChart3, Zap, Activity
 } from 'lucide-react';
 import { Toaster, toast } from 'sonner';
 import { useAuthStore, canUserViewMenu } from '../store/authStore';
@@ -134,12 +134,14 @@ export default function Layout() {
           {!isSidebarCollapsed ? (
             <>
               <div className="flex flex-col items-center justify-center flex-1">
-                <img 
-                  src="/keylogistics-logo.jpg" 
-                  alt="Torre de Control Logo" 
-                  className="h-10 w-auto object-contain rounded-lg shadow-2xs bg-white border border-slate-200 p-0.5 shrink-0"
-                />
-                <p className="text-[10px] text-slate-500 font-black tracking-widest uppercase mt-1 text-center">Torre de Control</p>
+                <div className="bg-white rounded-lg shadow-2xs border border-slate-200 px-2 py-1 flex items-center justify-center">
+                  <img 
+                    src="/keycore-logo.png" 
+                    alt="Keycore distribución Logo" 
+                    className="h-9 w-auto object-contain shrink-0"
+                  />
+                </div>
+                <p className="text-[10px] text-slate-500 font-black tracking-widest uppercase mt-1 text-center">Keycore distribución</p>
               </div>
               <button 
                 onClick={() => setIsSidebarCollapsed(true)}
@@ -153,13 +155,13 @@ export default function Layout() {
             <div className="flex flex-col items-center gap-2 w-full">
               <div 
                 onClick={() => setIsSidebarCollapsed(false)}
-                className="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center p-0.5 shadow-2xs cursor-pointer hover:scale-105 transition-transform"
-                title="Torre de Control - Clic para expandir menú"
+                className="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center p-1 shadow-2xs cursor-pointer hover:scale-105 transition-transform"
+                title="Keycore distribución - Clic para expandir menú"
               >
                 <img 
-                  src="/keylogistics-logo.jpg" 
-                  alt="Torre de Control" 
-                  className="w-full h-full object-contain rounded-lg"
+                  src="/keycore-logo.png" 
+                  alt="Keycore distribución" 
+                  className="w-full h-full object-contain"
                 />
               </div>
               <button 
@@ -179,6 +181,25 @@ export default function Layout() {
           {/* VISTA EXPANDIDA */}
           {!isSidebarCollapsed ? (
             <>
+              {/* 0. Módulo Indicadores (arriba de Planificación) */}
+              {canUserViewMenu(user, 'indicadores') && (
+                <div className="pb-1">
+                  <NavLink
+                    to="/indicadores"
+                    className={({ isActive }) =>
+                      `w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all text-xs font-bold ${
+                        isActive
+                          ? 'bg-blue-600 text-white shadow-sm'
+                          : 'text-slate-700 bg-slate-50 hover:bg-blue-50 hover:text-blue-700 border border-slate-200/70'
+                      }`
+                    }
+                  >
+                    <Activity size={18} className="shrink-0" />
+                    <span>Indicadores</span>
+                  </NavLink>
+                </div>
+              )}
+
               {/* 1. Menú Planificación */}
               {planificacionItems.length > 0 && (
                 <div className="pt-1">
@@ -367,7 +388,25 @@ export default function Layout() {
           ) : (
             /* VISTA RETRÁCTIL / COLAPSADA (Íconos centrados con Tooltip) */
             <div className="flex flex-col items-center gap-3 pt-2">
-              
+              {canUserViewMenu(user, 'indicadores') && (
+                <div className="flex flex-col items-center gap-1.5 w-full pb-2 border-b border-slate-100">
+                  <span className="text-[8px] font-black text-slate-300 uppercase">KPI</span>
+                  <NavLink
+                    to="/indicadores"
+                    title="Indicadores"
+                    className={({ isActive }) =>
+                      `w-10 h-10 rounded-xl flex items-center justify-center transition-all ${
+                        isActive
+                          ? 'bg-blue-600 text-white shadow-sm'
+                          : 'text-slate-500 hover:bg-slate-100 hover:text-blue-600'
+                      }`
+                    }
+                  >
+                    <Activity size={18} />
+                  </NavLink>
+                </div>
+              )}
+
               {/* Planificación colapsado */}
               {user?.role !== 'Visualizador' && (
                 <div className="flex flex-col items-center gap-1.5 w-full pb-2 border-b border-slate-100">
@@ -512,12 +551,14 @@ export default function Layout() {
         {/* Mobile Header con botón permanente Cerrar Sesión */}
         <header className="md:hidden flex items-center justify-between p-3.5 bg-white border-b border-slate-200 z-10 shrink-0 shadow-2xs">
           <div className="flex flex-col items-start">
-            <img 
-              src="/keylogistics-logo.jpg" 
-              alt="Torre de Control Logo" 
-              className="h-8 w-auto object-contain rounded-md border border-slate-200 p-0.5 bg-white"
-            />
-            <p className="text-[9px] text-slate-500 font-black uppercase tracking-wider mt-0.5">Torre de Control</p>
+            <div className="bg-white rounded-md border border-slate-200 px-1.5 py-0.5 flex items-center justify-center">
+              <img 
+                src="/keycore-logo.png" 
+                alt="Keycore distribución Logo" 
+                className="h-7 w-auto object-contain"
+              />
+            </div>
+            <p className="text-[9px] text-slate-500 font-black uppercase tracking-wider mt-0.5">Keycore distribución</p>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -541,6 +582,23 @@ export default function Layout() {
         {/* Mobile Menu Dropdown */}
         {isMobileMenuOpen && (
           <nav className="md:hidden bg-white border-b border-slate-200 px-4 py-3 space-y-2 z-30 absolute w-full top-16 shadow-xl max-h-[calc(100vh-4rem)] overflow-y-auto">
+            {canUserViewMenu(user, 'indicadores') && (
+              <NavLink
+                to="/indicadores"
+                onClick={() => setIsMobileMenuOpen(false)}
+                className={({ isActive }) =>
+                  `flex items-center gap-2.5 px-3 py-2.5 rounded-xl transition-all text-xs font-bold ${
+                    isActive
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-700 bg-slate-50 hover:bg-blue-50 hover:text-blue-700 border border-slate-200/70'
+                  }`
+                }
+              >
+                <Activity size={16} />
+                <span>Indicadores</span>
+              </NavLink>
+            )}
+
             {user?.role !== 'Visualizador' && (
               <>
                 <div className="font-bold text-[10px] text-slate-400 uppercase tracking-wider px-2 pt-1">

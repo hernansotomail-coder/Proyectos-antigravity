@@ -22,6 +22,7 @@ const Briefing = lazy(() => import('./components/Briefing'));
 const ChangeHistory = lazy(() => import('./components/ChangeHistory'));
 const ManualDeUso = lazy(() => import('./components/ManualDeUso'));
 const EstatusDiario = lazy(() => import('./components/EstatusDiario'));
+const Indicadores = lazy(() => import('./components/Indicadores'));
 const PortalConductoresMobile = lazy(() => import('./components/PortalConductoresMobile'));
 
 import { usePlanningStore } from './store/planningStore';
@@ -204,6 +205,7 @@ function App() {
             <Route path="daily-planning" element={<Login><DailyPlanning /></Login>} />
             <Route path="ruteo" element={<Login><RuteoView /></Login>} />
             <Route path="estatus-diario" element={<Login><EstatusDiario /></Login>} />
+            <Route path="indicadores" element={<Login><Indicadores /></Login>} />
             <Route path="change-history" element={<Login><ChangeHistory /></Login>} />
             <Route path="briefing" element={<Login><Briefing /></Login>} />
             <Route path="manual-de-uso" element={<Login><ManualDeUso /></Login>} />

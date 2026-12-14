@@ -1765,7 +1765,7 @@ export default function EstatusDiario() {
                       REPORTE GENERAL DE DISTRIBUCIÓN — {processedData.fechaCorteDmy}
                     </h2>
                     <p className="text-xs text-slate-500 font-medium">
-                      Torre de Control • Consolidado exclusivo del día actual ({processedData.totalRegistros} registros)
+                      Keycore distribución • Consolidado exclusivo del día actual ({processedData.totalRegistros} registros)
                     </p>
                   </div>
                 </div>

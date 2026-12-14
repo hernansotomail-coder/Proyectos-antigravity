@@ -1,0 +1,1422 @@
+import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
+import {
+  Activity, Truck, Users, CheckCircle2, AlertTriangle, Calendar,
+  RefreshCw, Download, ShieldCheck, Wrench, Clock, TrendingUp,
+  Layers, Snowflake, FileWarning, BarChart3, Zap
+} from 'lucide-react';
+import * as XLSX from 'xlsx';
+import { toast } from 'sonner';
+import { supabase } from '../lib/supabase';
+import {
+  useFleetStore, isVehicleExternal, isVehicleBaja,
+  isVehicleEnTaller, getVehicleTallerDays
+} from '../store/fleetStore';
+import { useStaffStore, isStaffExternal } from '../store/staffStore';
+import { useAttendanceStore } from '../store/attendanceStore';
+import { usePlanningStore, normalizeDate } from '../store/planningStore';
+import { useTiendasCriticasStore, normalizeDestino } from '../store/tiendasCriticasStore';
+import { parseDocDate, getCertExpirationInfo } from './FleetDashboard';
+import { clasificarClientePetrolera } from './EstatusDiario';
+import { getBriefingOperation } from './Briefing';
+import { Button } from './ui/Button';
+
+const TABS = [
+  { id: 'flota', label: 'Flota y Continuidad', icon: Truck },
+  { id: 'dotacion', label: 'Dotación y Cobertura', icon: Users },
+  { id: 'servicio', label: 'Cumplimiento y Servicio', icon: CheckCircle2 },
+  { id: 'procesos', label: 'Planificación y Procesos', icon: Layers }
+];
+
+const WINDOW_OPTIONS = [
+  { value: 1, label: 'Ayer', isYesterday: true },
+  { value: 7, label: 'Últimos 7 días' },
+  { value: 15, label: 'Últimos 15 días' },
+  { value: 30, label: 'Últimos 30 días' }
+];
+
+function isVehicleRM(f) {
+  const reg = String(f?.region || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase();
+  return reg === 'RM' || reg.includes('METROPOLITANA') || reg.includes('SANTIAGO');
+}
+
+function getTruckCode(f) {
+  return f?.internal_number || f?.plate || '-';
+}
+
+const WEEKDAYS_ES = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'];
+
+const DOC_FIELDS = [
+  { key: 'rt_date', label: 'Revisión Técnica' },
+  { key: 'gases_date', label: 'Gases' },
+  { key: 'pc_date', label: 'Permiso Circulación' },
+  { key: 'soap_date', label: 'SOAP' },
+  { key: 'carnes_date', label: 'Res. Carnes / Alimentos' },
+  { key: 'resolution', label: 'Resolución Sanitaria' }
+];
+
+function getIsoDaysAgo(daysAgo) {
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - daysAgo);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function getInclusiveDaysBetween(startIso, endIso) {
+  if (!startIso || !endIso) return 0;
+  const s = new Date(`${startIso}T00:00:00`);
+  const e = new Date(`${endIso}T00:00:00`);
+  if (isNaN(s.getTime()) || isNaN(e.getTime())) return 0;
+  return Math.floor((e - s) / (1000 * 60 * 60 * 24)) + 1;
+}
+
+function getDiffDaysFromToday(dateStr) {
+  if (!dateStr) return null;
+  const clean = parseDocDate(dateStr) || String(dateStr).trim();
+  const target = new Date(clean);
+  if (isNaN(target.getTime())) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  target.setHours(0, 0, 0, 0);
+  return Math.ceil((target - today) / (1000 * 60 * 60 * 24));
+}
+
+function dmyToIso(dmy) {
+  if (!dmy) return null;
+  const norm = normalizeDate(dmy);
+  const parts = String(norm).split('-');
+  if (parts.length === 3) {
+    if (parts[0].length === 4) return `${parts[0]}-${parts[1]}-${parts[2]}`;
+    return `${parts[2]}-${parts[1]}-${parts[0]}`;
+  }
+  return null;
+}
+
+function KpiCard({ title, value, subtitle, tone = 'slate', icon: Icon }) {
+  const toneStyles = {
+    slate: 'bg-white border-slate-200 text-slate-800',
+    blue: 'bg-blue-50/60 border-blue-200 text-blue-900',
+    emerald: 'bg-emerald-50/60 border-emerald-200 text-emerald-900',
+    amber: 'bg-amber-50/70 border-amber-200 text-amber-900',
+    rose: 'bg-rose-50/70 border-rose-200 text-rose-900'
+  };
+  const iconStyles = {
+    slate: 'bg-slate-100 text-slate-600',
+    blue: 'bg-blue-100 text-blue-700',
+    emerald: 'bg-emerald-100 text-emerald-700',
+    amber: 'bg-amber-100 text-amber-700',
+    rose: 'bg-rose-100 text-rose-700'
+  };
+
+  return (
+    <div className={`rounded-xl border p-4 shadow-2xs transition-colors ${toneStyles[tone] || toneStyles.slate}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[11px] font-bold uppercase tracking-wider opacity-70 truncate">{title}</p>
+          <p className="mt-1 text-2xl font-black tracking-tight">{value}</p>
+          {subtitle && <p className="mt-1 text-xs opacity-75 leading-snug">{subtitle}</p>}
+        </div>
+        {Icon && (
+          <div className={`p-2 rounded-lg shrink-0 ${iconStyles[tone] || iconStyles.slate}`}>
+            <Icon className="w-4 h-4" />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function Indicadores() {
+  const [activeTab, setActiveTab] = useState('flota');
+  const [startDate, setStartDate] = useState(() => getIsoDaysAgo(14));
+  const [endDate, setEndDate] = useState(() => getIsoDaysAgo(0));
+  const [windowDays, setWindowDays] = useState(15);
+  const [includeSaturdays, setIncludeSaturdays] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [estatusSnapshot, setEstatusSnapshot] = useState(null);
+  const [lastLoadedRange, setLastLoadedRange] = useState('');
+
+  const fleetList = useFleetStore((s) => s.fleetList);
+  const fetchFleet = useFleetStore((s) => s.fetchFleet);
+  const staffList = useStaffStore((s) => s.staffList);
+  const fetchStaff = useStaffStore((s) => s.fetchStaff);
+  const attendanceList = useAttendanceStore((s) => s.attendanceList);
+  const fetchAttendanceByDateRange = useAttendanceStore((s) => s.fetchAttendanceByDateRange);
+  const transmittedAssignments = usePlanningStore((s) => s.transmittedAssignments);
+  const changeHistory = usePlanningStore((s) => s.changeHistory);
+  const loadChangeHistory = usePlanningStore((s) => s.loadChangeHistory);
+  const tiendasCriticas = useTiendasCriticasStore((s) => s.tiendas);
+
+  const hasFetchedInitialRef = useRef(false);
+
+  // Carga bajo demanda y acotada (máximo 31 días): evita consultas repetidas o Realtime adicional
+  const loadWindowData = useCallback(async (sIso, eIso, forceRefresh = false) => {
+    const span = getInclusiveDaysBetween(sIso, eIso);
+    if (span <= 0) {
+      toast.error('La fecha de inicio no puede ser mayor a la fecha de término.');
+      return;
+    }
+    if (span > 31) {
+      toast.warning('El rango máximo permitido es de 1 mes (31 días) para mantener bajo consumo.');
+      return;
+    }
+
+    const rangeKey = `${sIso}_${eIso}`;
+    setIsRefreshing(true);
+    try {
+      const tasks = [];
+
+      if (forceRefresh || !fleetList || fleetList.length === 0) {
+        tasks.push(fetchFleet());
+      }
+      if (forceRefresh || !staffList || staffList.length === 0) {
+        tasks.push(fetchStaff());
+      }
+      if (forceRefresh || lastLoadedRange !== rangeKey) {
+        tasks.push(fetchAttendanceByDateRange(sIso, eIso));
+      }
+      if (forceRefresh || !changeHistory || changeHistory.length === 0) {
+        tasks.push(loadChangeHistory?.());
+      }
+
+      // Leer 1 sola fila (__estatus_diario__) bajo demanda
+      tasks.push(
+        supabase
+          .from('planning_assignments')
+          .select('assignments, updated_at')
+          .eq('fecha', '__estatus_diario__')
+          .maybeSingle()
+          .then(({ data }) => {
+            if (data?.assignments) {
+              setEstatusSnapshot(data.assignments);
+            }
+          })
+          .catch(() => {})
+      );
+
+      await Promise.all(tasks);
+      setLastLoadedRange(rangeKey);
+      setWindowDays(span);
+    } catch (err) {
+      console.warn('Error cargando indicadores:', err);
+      toast.error('No se pudieron actualizar todos los indicadores.');
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, [fleetList, staffList, lastLoadedRange, changeHistory, fetchFleet, fetchStaff, fetchAttendanceByDateRange, loadChangeHistory]);
+
+  useEffect(() => {
+    if (!hasFetchedInitialRef.current) {
+      hasFetchedInitialRef.current = true;
+      loadWindowData(startDate, endDate, false);
+    }
+  }, [loadWindowData, startDate, endDate]);
+
+  const handlePresetOption = (opt) => {
+    if (opt.isYesterday) {
+      const yIso = getIsoDaysAgo(1);
+      setStartDate(yIso);
+      setEndDate(yIso);
+      loadWindowData(yIso, yIso, false);
+      return;
+    }
+    const newStart = getIsoDaysAgo(opt.value - 1);
+    const newEnd = getIsoDaysAgo(0);
+    setStartDate(newStart);
+    setEndDate(newEnd);
+    loadWindowData(newStart, newEnd, false);
+  };
+
+  const handleApplyCustomRange = (newStart, newEnd) => {
+    setStartDate(newStart);
+    setEndDate(newEnd);
+    const span = getInclusiveDaysBetween(newStart, newEnd);
+    if (span >= 1 && span <= 31) {
+      loadWindowData(newStart, newEnd, false);
+    }
+  };
+
+  // ============================================================================
+  // 1. INDICADORES DE FLOTA Y CONTINUIDAD (SOLO REGIÓN METROPOLITANA - RM)
+  // ============================================================================
+  const fleetMetrics = useMemo(() => {
+    const activeFleet = (fleetList || []).filter((f) => !isVehicleBaja(f) && isVehicleRM(f));
+    const ownFleet = activeFleet.filter((f) => !isVehicleExternal(f));
+    const extFleet = activeFleet.filter((f) => isVehicleExternal(f));
+
+    const inTaller = ownFleet.filter((f) => isVehicleEnTaller(f));
+    const tallerDetails = inTaller
+      .map((f) => ({
+        code: getTruckCode(f),
+        plate: f.plate,
+        operation: f.operation || '-',
+        days: getVehicleTallerDays(f) ?? 0
+      }))
+      .sort((a, b) => b.days - a.days);
+
+    const avgTallerDays = tallerDetails.length > 0
+      ? (tallerDetails.reduce((acc, t) => acc + t.days, 0) / tallerDetails.length).toFixed(1)
+      : '0.0';
+
+    const docAlerts = [];
+    let expiredDocs = 0;
+    let expiring15 = 0;
+    let expiring30 = 0;
+
+    ownFleet.forEach((v) => {
+      const truckCode = getTruckCode(v);
+      DOC_FIELDS.forEach((doc) => {
+        const diff = getDiffDaysFromToday(v[doc.key]);
+        if (diff === null) return;
+        if (diff < 0) {
+          expiredDocs += 1;
+          docAlerts.push({ code: truckCode, doc: doc.label, days: diff, status: 'Vencido', operation: v.operation || '-' });
+        } else if (diff <= 15) {
+          expiring15 += 1;
+          docAlerts.push({ code: truckCode, doc: doc.label, days: diff, status: '0-15 días', operation: v.operation || '-' });
+        } else if (diff <= 30) {
+          expiring30 += 1;
+          docAlerts.push({ code: truckCode, doc: doc.label, days: diff, status: '16-30 días', operation: v.operation || '-' });
+        }
+      });
+    });
+
+    docAlerts.sort((a, b) => a.days - b.days);
+
+    let washExpired = 0;
+    let washExpiring7 = 0;
+    let washValid = 0;
+    let washMissing = 0;
+
+    ownFleet.forEach((v) => {
+      const info = getCertExpirationInfo(v.ultima_certificacion || v.fecha_ultimo_lavado);
+      if (info.diffDays === null) {
+        washMissing += 1;
+      } else if (info.diffDays < 0) {
+        washExpired += 1;
+      } else if (info.diffDays <= 7) {
+        washExpiring7 += 1;
+      } else {
+        washValid += 1;
+      }
+    });
+
+    const operationalOwn = Math.max(0, ownFleet.length - inTaller.length);
+    const availabilityPct = ownFleet.length > 0
+      ? ((operationalOwn / ownFleet.length) * 100).toFixed(1)
+      : '0.0';
+
+    return {
+      totalActive: activeFleet.length,
+      ownCount: ownFleet.length,
+      extCount: extFleet.length,
+      inTallerCount: inTaller.length,
+      operationalOwn,
+      availabilityPct,
+      avgTallerDays,
+      tallerDetails: tallerDetails.slice(0, 10),
+      expiredDocs,
+      expiring15,
+      expiring30,
+      docAlerts: docAlerts.slice(0, 15),
+      washExpired,
+      washExpiring7,
+      washValid,
+      washMissing
+    };
+  }, [fleetList]);
+
+  // ============================================================================
+  // 2. INDICADORES DE DOTACIÓN, ASISTENCIA Y COBERTURA
+  // ============================================================================
+  const staffMetrics = useMemo(() => {
+    const startIso = startDate;
+    const endIso = endDate;
+
+    const ownStaff = (staffList || []).filter((s) => !isStaffExternal(s) && s.status === 'Activo');
+    const ownStaffMap = new Map(ownStaff.map((s) => [s.id, s]));
+
+    const windowAttendance = (attendanceList || []).filter((a) => {
+      if (a.date < startIso || a.date > endIso || !ownStaffMap.has(a.staff_id)) return false;
+      if (!includeSaturdays) {
+        const dObj = new Date(`${a.date}T12:00:00`);
+        if (!isNaN(dObj.getTime()) && dObj.getDay() === 6) return false;
+      }
+      return true;
+    });
+
+    const counts = {
+      Trabajando: 0,
+      Disponible: 0,
+      Ausente: 0,
+      Licencia: 0,
+      Vacaciones: 0,
+      Permiso: 0
+    };
+
+    const byRole = {};
+    const byWeekday = Array.from({ length: 7 }, (_, i) => ({
+      day: WEEKDAYS_ES[i],
+      ausencias: 0,
+      total: 0
+    }));
+    const workerLoad = {};
+    const workerWorkedDates = {};
+    const availableByDate = {};
+
+    windowAttendance.forEach((a) => {
+      const st = a.service_type;
+      const person = ownStaffMap.get(a.staff_id);
+      const role = person?.role || 'Sin rol';
+
+      if (!byRole[role]) {
+        byRole[role] = { role, total: 0, ausencias: 0, trabajado: 0, disponible: 0 };
+      }
+      byRole[role].total += 1;
+
+      const dObj = new Date(`${a.date}T12:00:00`);
+      const wd = isNaN(dObj.getTime()) ? 0 : dObj.getDay();
+      byWeekday[wd].total += 1;
+
+      if (st === 'Trabajando' || st === 'Trabajado') {
+        counts.Trabajando += 1;
+        byRole[role].trabajado += 1;
+        workerLoad[a.staff_id] = (workerLoad[a.staff_id] || 0) + 1;
+        if (!workerWorkedDates[a.staff_id]) workerWorkedDates[a.staff_id] = [];
+        workerWorkedDates[a.staff_id].push(a.date);
+      } else if (st === 'Disponible') {
+        counts.Disponible += 1;
+        byRole[role].disponible += 1;
+        availableByDate[a.date] = (availableByDate[a.date] || 0) + 1;
+      } else if (st === 'Ausente') {
+        counts.Ausente += 1;
+        byRole[role].ausencias += 1;
+        byWeekday[wd].ausencias += 1;
+      } else if (st === 'Licencia') {
+        counts.Licencia += 1;
+        byRole[role].ausencias += 1;
+        byWeekday[wd].ausencias += 1;
+      } else if (st === 'Vacaciones') {
+        counts.Vacaciones += 1;
+      } else if (String(st).startsWith('Permiso')) {
+        counts.Permiso += 1;
+        if (st === 'Permiso sin goce') {
+          byRole[role].ausencias += 1;
+          byWeekday[wd].ausencias += 1;
+        }
+      }
+    });
+
+    const totalRecords = windowAttendance.length;
+    const totalAbsences = counts.Ausente + counts.Licencia;
+    const absenteeismPct = totalRecords > 0 ? ((totalAbsences / totalRecords) * 100).toFixed(1) : '0.0';
+
+    // Cruce con planificación en la misma ventana: dependencia de externos
+    let totalRoutes = 0;
+    let extRoutes = 0;
+    let daysWithAvailableAndExternal = 0;
+
+    Object.entries(transmittedAssignments || {}).forEach(([dateKey, routes]) => {
+      if (!Array.isArray(routes)) return;
+      const iso = dmyToIso(dateKey);
+      if (!iso || iso < startIso || iso > endIso) return;
+      if (!includeSaturdays) {
+        const dObj = new Date(`${iso}T12:00:00`);
+        if (!isNaN(dObj.getTime()) && dObj.getDay() === 6) return;
+      }
+
+      let dayExt = 0;
+      routes.forEach((r) => {
+        totalRoutes += 1;
+        const isExt = Boolean(
+          r.isExternal ||
+          r.tipo_flota === 'Externa' ||
+          r.tipo_dotacion === 'Externa' ||
+          String(r.transportista || '').toUpperCase().includes('EXT')
+        );
+        if (isExt) {
+          extRoutes += 1;
+          dayExt += 1;
+        }
+      });
+
+      if (dayExt > 0 && (availableByDate[iso] || 0) > 0) {
+        daysWithAvailableAndExternal += 1;
+      }
+    });
+
+    const externalDependencyPct = totalRoutes > 0 ? ((extRoutes / totalRoutes) * 100).toFixed(1) : '0.0';
+
+    const effectiveCount = Math.max(0, totalRecords - counts.Licencia - counts.Vacaciones);
+    const effectivePct = totalRecords > 0 ? ((effectiveCount / totalRecords) * 100).toFixed(1) : '0.0';
+
+    return {
+      ownActiveCount: ownStaff.length,
+      effectiveCount,
+      effectivePct,
+      totalRecords,
+      counts,
+      absenteeismPct,
+      byRole: Object.values(byRole),
+      byWeekday,
+      totalRoutes,
+      extRoutes,
+      externalDependencyPct
+    };
+  }, [staffList, attendanceList, transmittedAssignments, startDate, endDate, includeSaturdays]);
+
+  // ============================================================================
+  // 3. INDICADORES DE CUMPLIMIENTO Y SERVICIO (ESTATUS DIARIO + TIENDAS CRÍTICAS)
+  // ============================================================================
+  const serviceMetrics = useMemo(() => {
+    const pd = estatusSnapshot?.processedData;
+    const isPivotObj = pd && !Array.isArray(pd) && Array.isArray(pd.rep1);
+    const rep1Rows = isPivotObj ? pd.rep1 : [];
+    const flatRows = Array.isArray(pd) ? pd : [];
+    const redespachosList = isPivotObj && Array.isArray(pd.redespachosList) ? pd.redespachosList : [];
+
+    const statusCounts = {
+      ENTREGADO: 0,
+      'EN EL PUNTO': 0,
+      'EN RUTA': 0,
+      CDC: 0,
+      '2DA VUELTA': 0,
+      REDESPACHO: 0,
+      'NO SALIO': 0,
+      'L. CERRADO': 0,
+      RECHAZADO: 0,
+      PARCIAL: 0,
+      RETORNANDO: 0
+    };
+
+    const byAccount = {};
+    let total = 0;
+
+    if (isPivotObj) {
+      rep1Rows.forEach((r) => {
+        const cuenta = r.Cuenta || r.cuenta || 'MULTIRUTEO';
+        if (String(cuenta).toLowerCase() === 'total general') return;
+
+        const rowTotal = Number(r['Total general'] || 0);
+        const ent = Number(r['ENTREGADO'] || 0);
+        const enPunto = Number(r['EN EL PUNTO'] || 0);
+        const enRuta = Number(r['EN RUTA'] || 0);
+        const cdc = Number(r['CDC'] || 0);
+        const segVuelta = Number(r['2DA VUELTA'] || 0);
+        const redesp = Number(r['REDESPACHO'] || 0);
+        const noSalio = Number(r['NO SALIO'] || 0);
+        const lCerrado = Number(r['L. CERRADO'] || 0);
+        const rechazado = Number(r['RECHAZADO'] || 0);
+        const parcial = Number(r['PARCIAL'] || 0);
+        const retornando = Number(r['RETORNANDO'] || 0);
+
+        total += rowTotal;
+        statusCounts.ENTREGADO += ent;
+        statusCounts['EN EL PUNTO'] += enPunto;
+        statusCounts['EN RUTA'] += enRuta;
+        statusCounts.CDC += cdc;
+        statusCounts['2DA VUELTA'] += segVuelta;
+        statusCounts.REDESPACHO += redesp;
+        statusCounts['NO SALIO'] += noSalio;
+        statusCounts['L. CERRADO'] += lCerrado;
+        statusCounts.RECHAZADO += rechazado;
+        statusCounts.PARCIAL += parcial;
+        statusCounts.RETORNANDO += retornando;
+
+        const neg = noSalio + lCerrado + rechazado + parcial + retornando;
+        byAccount[cuenta] = {
+          cuenta,
+          total: rowTotal,
+          entregado: ent,
+          incidencias: neg,
+          segundaVuelta: segVuelta + redesp
+        };
+      });
+    } else {
+      total = flatRows.length;
+      flatRows.forEach((r) => {
+        const cuenta = r.Cuenta || r.cuenta || 'MULTIRUTEO';
+        const estado = String(r.Estado || r.estado || '').trim().toUpperCase();
+        if (statusCounts[estado] !== undefined) statusCounts[estado] += 1;
+
+        if (!byAccount[cuenta]) {
+          byAccount[cuenta] = { cuenta, total: 0, entregado: 0, incidencias: 0, segundaVuelta: 0 };
+        }
+        byAccount[cuenta].total += 1;
+        if (estado === 'ENTREGADO') byAccount[cuenta].entregado += 1;
+        if (['NO SALIO', 'L. CERRADO', 'RECHAZADO', 'PARCIAL', 'RETORNANDO'].includes(estado)) {
+          byAccount[cuenta].incidencias += 1;
+        }
+        if (estado === '2DA VUELTA' || estado.includes('REDESPACHO')) {
+          byAccount[cuenta].segundaVuelta += 1;
+        }
+      });
+    }
+
+    const criticalNormSet = new Set(
+      (tiendasCriticas || []).map((t) => normalizeDestino(t.destino)).filter(Boolean)
+    );
+    const criticalIncidents = [];
+    const destinoIncidentsMap = {};
+
+    const registerDestIncident = (cuenta, ruta, destino, estado) => {
+      const destClean = String(destino || '').trim();
+      if (!destClean || destClean === '-') return;
+      const key = `${normalizeDestino(destClean)}__${cuenta}`;
+      if (!destinoIncidentsMap[key]) {
+        destinoIncidentsMap[key] = { destino: destClean, cuenta, count: 0, ultimoEstado: estado };
+      }
+      destinoIncidentsMap[key].count += 1;
+      destinoIncidentsMap[key].ultimoEstado = estado;
+
+      const normDest = normalizeDestino(destClean);
+      if (normDest && criticalNormSet.has(normDest)) {
+        criticalIncidents.push({ cuenta, ruta, destino: destClean, estado });
+      }
+    };
+
+    redespachosList.forEach((r) => {
+      registerDestIncident(r.cuenta || 'MULTIRUTEO', r.ruta || '-', r.destino, r.estado || 'REDESPACHO');
+    });
+
+    flatRows.forEach((r) => {
+      const estado = String(r.Estado || r.estado || '').trim().toUpperCase();
+      if (['NO SALIO', 'L. CERRADO', 'RECHAZADO', 'PARCIAL', 'RETORNANDO', '2DA VUELTA'].includes(estado) || estado.includes('REDESPACHO')) {
+        registerDestIncident(r.Cuenta || r.cuenta || 'MULTIRUTEO', r.Ruta || r.ruta || '-', r.Destino || r.destino, estado);
+      }
+    });
+
+    const topIncidentDestinations = Object.values(destinoIncidentsMap)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 10);
+
+    const otifPct = total > 0 ? ((statusCounts.ENTREGADO / total) * 100).toFixed(1) : '0.0';
+    const negativeTotal = statusCounts['NO SALIO'] + statusCounts['L. CERRADO'] + statusCounts.RECHAZADO + statusCounts.PARCIAL + statusCounts.RETORNANDO;
+    const negativePct = total > 0 ? ((negativeTotal / total) * 100).toFixed(1) : '0.0';
+
+    const paretoCausales = [
+      { label: 'L. CERRADO', count: statusCounts['L. CERRADO'] },
+      { label: 'NO SALIO', count: statusCounts['NO SALIO'] },
+      { label: 'RECHAZADO', count: statusCounts.RECHAZADO },
+      { label: 'PARCIAL', count: statusCounts.PARCIAL },
+      { label: 'RETORNANDO', count: statusCounts.RETORNANDO },
+      { label: '2DA VUELTA / REDESPACHO', count: statusCounts['2DA VUELTA'] + statusCounts.REDESPACHO }
+    ]
+      .filter((c) => c.count > 0)
+      .sort((a, b) => b.count - a.count);
+
+    const paretoSum = paretoCausales.reduce((acc, c) => acc + c.count, 0);
+    const paretoWithPct = paretoCausales.map((c) => ({
+      ...c,
+      pct: paretoSum > 0 ? ((c.count / paretoSum) * 100).toFixed(1) : '0.0'
+    }));
+
+    const accountList = Object.values(byAccount)
+      .map((a) => ({
+        ...a,
+        otif: a.total > 0 ? ((a.entregado / a.total) * 100).toFixed(1) : '0.0',
+        redespachoPct: a.total > 0 ? ((a.segundaVuelta / a.total) * 100).toFixed(1) : '0.0'
+      }))
+      .sort((a, b) => b.total - a.total);
+
+    return {
+      fechaCorte: estatusSnapshot?.fechaCorte || pd?.fechaCorteDmy || 'Sin corte cargado',
+      total,
+      statusCounts,
+      otifPct,
+      negativeTotal,
+      negativePct,
+      paretoCausales: paretoWithPct,
+      accountList,
+      topIncidentDestinations,
+      criticalIncidents: criticalIncidents.slice(0, 15)
+    };
+  }, [estatusSnapshot, tiendasCriticas]);
+
+  // ============================================================================
+  // 4. INDICADORES DE PLANIFICACIÓN Y PROCESOS INTERNOS
+  // ============================================================================
+  const processMetrics = useMemo(() => {
+    const startIso = startDate;
+    const endIso = endDate;
+
+    const recentChanges = (changeHistory || []).filter((c) => {
+      const ts = c.timestamp || c.fecha_registro || c.date || '';
+      const iso = String(ts).slice(0, 10);
+      return iso >= startIso && iso <= endIso;
+    });
+
+    const fleetByKey = new Map();
+    (fleetList || []).forEach((f) => {
+      if (f.plate) fleetByKey.set(String(f.plate).trim().toUpperCase(), f);
+      if (f.internal_number) fleetByKey.set(String(f.internal_number).trim().toUpperCase(), f);
+    });
+
+    // Última fecha planificada disponible (RM)
+    const dateKeys = Object.keys(transmittedAssignments || {}).filter((k) => Array.isArray(transmittedAssignments[k]));
+    dateKeys.sort((a, b) => (dmyToIso(b) || '').localeCompare(dmyToIso(a) || ''));
+    const latestDateKey = dateKeys[0] || null;
+    const latestRoutes = latestDateKey ? transmittedAssignments[latestDateKey] : [];
+
+    let coldRoutesCount = 0;
+    let coldMismatchCount = 0;
+    let rmRoutesCount = 0;
+    const ambCounts = { C: 0, R: 0, S: 0 };
+
+    (latestRoutes || []).forEach((r) => {
+      const key = String(r.patente || r.truck_plate || r.plate || r.camion || r.internal_number || '').trim().toUpperCase();
+      const truck = fleetByKey.get(key);
+      if (truck && !isVehicleRM(truck)) return;
+
+      rmRoutesCount += 1;
+      const amb = String(r.ambiente || 'S').trim().toUpperCase();
+      if (ambCounts[amb] !== undefined) ambCounts[amb] += 1;
+
+      if (amb === 'C' || amb === 'R') {
+        coldRoutesCount += 1;
+        if (truck) {
+          const hasFrio = Boolean(truck.frio && String(truck.frio).toLowerCase() !== 'no' && String(truck.frio).toLowerCase() !== 'seco');
+          const washInfo = getCertExpirationInfo(truck.ultima_certificacion || truck.fecha_ultimo_lavado);
+          if (!hasFrio || (washInfo.diffDays !== null && washInfo.diffDays < 0)) {
+            coldMismatchCount += 1;
+          }
+        }
+      }
+    });
+
+    // Demanda de m3 total y por cliente en el rango (solo rutas RM)
+    const m3ByClient = {};
+    let totalM3 = 0;
+    const dayM3 = [];
+
+    dateKeys.forEach((dk) => {
+      const iso = dmyToIso(dk);
+      if (!iso || iso < startIso || iso > endIso) return;
+      if (!includeSaturdays) {
+        const dObj = new Date(`${iso}T12:00:00`);
+        if (!isNaN(dObj.getTime()) && dObj.getDay() === 6) return;
+      }
+
+      let daySum = 0;
+      const dayClients = {};
+      (transmittedAssignments[dk] || []).forEach((r) => {
+        const key = String(r.patente || r.truck_plate || r.plate || r.camion || r.internal_number || '').trim().toUpperCase();
+        const truck = fleetByKey.get(key);
+        if (truck && !isVehicleRM(truck)) return;
+
+        const vol = parseFloat(String(r.volumen ?? r.m3 ?? r.volumenM3 ?? 0).replace(',', '.')) || 0;
+        if (vol <= 0) return;
+
+        const client = getBriefingOperation(r) || r.cliente || 'Otros';
+        m3ByClient[client] = (m3ByClient[client] || 0) + vol;
+        dayClients[client] = (dayClients[client] || 0) + vol;
+        totalM3 += vol;
+        daySum += vol;
+      });
+      dayM3.push({ iso, m3: Number(daySum.toFixed(1)), dayClients });
+    });
+
+    dayM3.sort((a, b) => a.iso.localeCompare(b.iso));
+    const mid = Math.floor(dayM3.length / 2);
+    const firstHalfDays = dayM3.slice(0, mid);
+    const secondHalfDays = dayM3.slice(mid);
+
+    const firstHalfAvg = firstHalfDays.length > 0 ? firstHalfDays.reduce((a, d) => a + d.m3, 0) / firstHalfDays.length : 0;
+    const secondHalfAvg = secondHalfDays.length > 0 ? secondHalfDays.reduce((a, d) => a + d.m3, 0) / secondHalfDays.length : 0;
+    const m3TrendPct = firstHalfAvg > 0 ? (((secondHalfAvg - firstHalfAvg) / firstHalfAvg) * 100).toFixed(1) : '0.0';
+
+    const clientGrowthMap = {};
+    firstHalfDays.forEach((d) => {
+      Object.entries(d.dayClients).forEach(([c, v]) => {
+        if (!clientGrowthMap[c]) clientGrowthMap[c] = { first: 0, second: 0 };
+        clientGrowthMap[c].first += v;
+      });
+    });
+    secondHalfDays.forEach((d) => {
+      Object.entries(d.dayClients).forEach(([c, v]) => {
+        if (!clientGrowthMap[c]) clientGrowthMap[c] = { first: 0, second: 0 };
+        clientGrowthMap[c].second += v;
+      });
+    });
+
+    const clientGrowthList = Object.entries(clientGrowthMap)
+      .map(([client, vals]) => {
+        const avg1 = firstHalfDays.length > 0 ? vals.first / firstHalfDays.length : 0;
+        const avg2 = secondHalfDays.length > 0 ? vals.second / secondHalfDays.length : 0;
+        const deltaM3 = Number((vals.second - vals.first).toFixed(1));
+        const growthPct = avg1 > 0 ? (((avg2 - avg1) / avg1) * 100).toFixed(1) : (avg2 > 0 ? '100.0' : '0.0');
+        return { client, growthPct: Number(growthPct), deltaM3, total: Number((vals.first + vals.second).toFixed(1)) };
+      })
+      .filter((c) => c.growthPct > 0 || c.deltaM3 > 0)
+      .sort((a, b) => b.growthPct - a.growthPct)
+      .slice(0, 6);
+
+    const m3ClientList = Object.entries(m3ByClient)
+      .map(([client, m3]) => ({
+        client,
+        m3: Number(m3.toFixed(1)),
+        pct: totalM3 > 0 ? ((m3 / totalM3) * 100).toFixed(1) : '0.0'
+      }))
+      .sort((a, b) => b.m3 - a.m3);
+
+    return {
+      recentChangesCount: recentChanges.length,
+      latestDateKey: latestDateKey || 'Sin planificación',
+      latestRoutesCount: rmRoutesCount,
+      ambCounts,
+      coldRoutesCount,
+      coldMismatchCount,
+      totalM3: Number(totalM3.toFixed(1)),
+      m3TrendPct,
+      dayM3,
+      clientGrowthList,
+      m3ClientList
+    };
+  }, [changeHistory, transmittedAssignments, fleetList, startDate, endDate, includeSaturdays]);
+
+  const handleExportExcel = () => {
+    try {
+      const wb = XLSX.utils.book_new();
+
+      const summaryRows = [
+        { Categoría: 'Flota', Indicador: 'Disponibilidad Flota Propia (%)', Valor: `${fleetMetrics.availabilityPct}%` },
+        { Categoría: 'Flota', Indicador: 'Camiones En Taller', Valor: fleetMetrics.inTallerCount },
+        { Categoría: 'Flota', Indicador: 'Promedio Días en Taller', Valor: fleetMetrics.avgTallerDays },
+        { Categoría: 'Flota', Indicador: 'Documentos Vencidos', Valor: fleetMetrics.expiredDocs },
+        { Categoría: 'Flota', Indicador: 'Documentos por Vencer (0-15d)', Valor: fleetMetrics.expiring15 },
+        { Categoría: 'Flota', Indicador: 'Lavados/Certificaciones Vencidas', Valor: fleetMetrics.washExpired },
+        { Categoría: 'Dotación', Indicador: `Ausentismo + Licencias (${windowDays}d)`, Valor: `${staffMetrics.absenteeismPct}%` },
+        { Categoría: 'Dotación', Indicador: `Dependencia Rutas Externas (${windowDays}d)`, Valor: `${staffMetrics.externalDependencyPct}%` },
+        { Categoría: 'Dotación', Indicador: 'Días con Disponible + Externo simultáneo', Valor: staffMetrics.daysWithAvailableAndExternal },
+        { Categoría: 'Servicio', Indicador: 'OTIF / Entregado (Estatus Diario)', Valor: `${serviceMetrics.otifPct}%` },
+        { Categoría: 'Servicio', Indicador: 'Incidencias Negativas (%)', Valor: `${serviceMetrics.negativePct}%` },
+        { Categoría: 'Servicio', Indicador: '2da Vuelta', Valor: serviceMetrics.statusCounts['2DA VUELTA'] },
+        { Categoría: 'Procesos', Indicador: `Cambios Registrados (${windowDays}d)`, Valor: processMetrics.recentChangesCount },
+        { Categoría: 'Procesos', Indicador: 'Alertas Cadena de Frío / Lavado', Valor: processMetrics.coldMismatchCount }
+      ];
+
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryRows), 'Resumen KPIs');
+      if (serviceMetrics.accountList.length > 0) {
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(serviceMetrics.accountList), 'OTIF por Cuenta');
+      }
+      if (fleetMetrics.docAlerts.length > 0) {
+        XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(fleetMetrics.docAlerts), 'Alertas Documentos');
+      }
+
+      XLSX.writeFile(wb, `Indicadores_Gestion_${getIsoDaysAgo(0)}.xlsx`);
+      toast.success('Reporte de indicadores exportado a Excel.');
+    } catch (err) {
+      toast.error('Error al exportar: ' + err.message);
+    }
+  };
+
+  return (
+    <div className="space-y-5 animate-in fade-in duration-200">
+      {/* Header */}
+      <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-blue-600 text-white">
+              <Activity className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-xl font-black text-slate-900 tracking-tight">Centro de Indicadores de Gestión</h1>
+              <p className="text-xs text-slate-500 flex items-center gap-1.5 mt-0.5">
+                <Zap className="w-3.5 h-3.5 text-emerald-600" />
+                Modo bajo consumo: cálculo en memoria con ventana acotada, sin polling en segundo plano.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl">
+            {WINDOW_OPTIONS.map((opt) => {
+              const isActive = opt.isYesterday
+                ? startDate === getIsoDaysAgo(1) && endDate === getIsoDaysAgo(1)
+                : !((startDate === getIsoDaysAgo(1) && endDate === getIsoDaysAgo(1))) && windowDays === opt.value;
+              return (
+                <button
+                  key={opt.label}
+                  onClick={() => handlePresetOption(opt)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                    isActive
+                      ? 'bg-white text-blue-700 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-2.5 py-1 rounded-xl text-xs">
+            <span className="font-semibold text-slate-500">Rango (máx 31d):</span>
+            <input
+              type="date"
+              value={startDate}
+              max={endDate}
+              onChange={(e) => handleApplyCustomRange(e.target.value, endDate)}
+              className="bg-transparent font-bold text-slate-700 focus:outline-none"
+            />
+            <span className="text-slate-400">→</span>
+            <input
+              type="date"
+              value={endDate}
+              min={startDate}
+              max={getIsoDaysAgo(0)}
+              onChange={(e) => handleApplyCustomRange(startDate, e.target.value)}
+              className="bg-transparent font-bold text-slate-700 focus:outline-none"
+            />
+          </div>
+
+          <label className="flex items-center gap-1.5 bg-slate-50 border border-slate-200 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-700 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={includeSaturdays}
+              onChange={(e) => setIncludeSaturdays(e.target.checked)}
+              className="accent-blue-600 rounded cursor-pointer"
+            />
+            Incluir Sábados
+          </label>
+
+          <Button
+            variant="outline"
+            onClick={() => loadWindowData(startDate, endDate, true)}
+            disabled={isRefreshing}
+            className="text-xs"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            Actualizar
+          </Button>
+
+          <Button onClick={handleExportExcel} className="text-xs bg-emerald-600 hover:bg-emerald-700 text-white">
+            <Download className="w-3.5 h-3.5 mr-1.5" />
+            Exportar Excel
+          </Button>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex flex-wrap gap-2">
+        {TABS.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                active
+                  ? 'bg-blue-600 text-white border-blue-600 shadow-sm'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              {tab.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* TAB 1: FLOTA Y CONTINUIDAD */}
+      {activeTab === 'flota' && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <KpiCard
+              title="Disponibilidad Flota Propia"
+              value={`${fleetMetrics.availabilityPct}%`}
+              subtitle={`${fleetMetrics.operationalOwn} operativos de ${fleetMetrics.ownCount} propios (+${fleetMetrics.extCount} ext.)`}
+              tone={Number(fleetMetrics.availabilityPct) >= 85 ? 'emerald' : 'amber'}
+              icon={Truck}
+            />
+            <KpiCard
+              title="Unidades en Taller"
+              value={fleetMetrics.inTallerCount}
+              subtitle={`Promedio estadía: ${fleetMetrics.avgTallerDays} días`}
+              tone={fleetMetrics.inTallerCount > 0 ? 'amber' : 'emerald'}
+              icon={Wrench}
+            />
+            <KpiCard
+              title="Riesgo Documental (≤ 15d)"
+              value={fleetMetrics.expiredDocs + fleetMetrics.expiring15}
+              subtitle={`${fleetMetrics.expiredDocs} vencidos · ${fleetMetrics.expiring15} (0-15d) · ${fleetMetrics.expiring30} (16-30d)`}
+              tone={fleetMetrics.expiredDocs > 0 ? 'rose' : 'blue'}
+              icon={FileWarning}
+            />
+            <KpiCard
+              title="Certificación Lavados"
+              value={`${fleetMetrics.washExpired} venc.`}
+              subtitle={`${fleetMetrics.washValid} al día · ${fleetMetrics.washExpiring7} por vencer (≤7d) · ${fleetMetrics.washMissing} s/reg`}
+              tone={fleetMetrics.washExpired > 0 ? 'rose' : 'emerald'}
+              icon={ShieldCheck}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
+              <h3 className="text-sm font-black text-slate-800 mb-3 flex items-center gap-2">
+                <Wrench className="w-4 h-4 text-amber-600" />
+                Top Unidades con Mayor Estadía en Taller
+              </h3>
+              {fleetMetrics.tallerDetails.length === 0 ? (
+                <p className="text-xs text-slate-500 py-6 text-center">No hay unidades propias registradas en taller.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-slate-500 text-left">
+                        <th className="py-2 font-bold">Código</th>
+                        <th className="py-2 font-bold">Operación</th>
+                        <th className="py-2 font-bold text-right">Días</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {fleetMetrics.tallerDetails.map((t) => (
+                        <tr key={`${t.code}-${t.plate}`}>
+                          <td className="py-2 font-bold text-slate-800">{t.code}</td>
+                          <td className="py-2 text-slate-600">{t.operation}</td>
+                          <td className="py-2 text-right font-black text-amber-700">{t.days} d</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
+              <h3 className="text-sm font-black text-slate-800 mb-3 flex items-center gap-2">
+                <FileWarning className="w-4 h-4 text-rose-600" />
+                Próximos Vencimientos Documentales (≤ 30 días)
+              </h3>
+              {fleetMetrics.docAlerts.length === 0 ? (
+                <p className="text-xs text-slate-500 py-6 text-center">Sin vencimientos documentales en los próximos 30 días.</p>
+              ) : (
+                <div className="overflow-x-auto max-h-72">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-slate-500 text-left">
+                        <th className="py-2 font-bold">Código</th>
+                        <th className="py-2 font-bold">Documento</th>
+                        <th className="py-2 font-bold">Estado</th>
+                        <th className="py-2 font-bold text-right">Días</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {fleetMetrics.docAlerts.map((d, idx) => (
+                        <tr key={`${d.code}-${d.doc}-${idx}`}>
+                          <td className="py-2 font-bold text-slate-800">{d.code}</td>
+                          <td className="py-2 text-slate-600">{d.doc}</td>
+                          <td className="py-2">
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                              d.days < 0 ? 'bg-rose-100 text-rose-700' : d.days <= 15 ? 'bg-amber-100 text-amber-700' : 'bg-yellow-100 text-yellow-700'
+                            }`}>
+                              {d.status}
+                            </span>
+                          </td>
+                          <td className="py-2 text-right font-bold">{d.days} d</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: DOTACIÓN Y COBERTURA */}
+      {activeTab === 'dotacion' && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <KpiCard
+              title={`Ausentismo + Licencias (${windowDays}d)`}
+              value={`${staffMetrics.absenteeismPct}%`}
+              subtitle={`${staffMetrics.counts.Ausente} ausentes · ${staffMetrics.counts.Licencia} licencias`}
+              tone={Number(staffMetrics.absenteeismPct) > 8 ? 'rose' : 'blue'}
+              icon={Users}
+            />
+            <KpiCard
+              title="Dependencia Externa"
+              value={`${staffMetrics.externalDependencyPct}%`}
+              subtitle={`${staffMetrics.extRoutes} rutas externas de ${staffMetrics.totalRoutes} en ventana`}
+              tone={Number(staffMetrics.externalDependencyPct) > 25 ? 'amber' : 'emerald'}
+              icon={TrendingUp}
+            />
+            <KpiCard
+              title="Dotación Efectiva"
+              value={`${staffMetrics.effectivePct}%`}
+              subtitle={`Sin licencia ni vacaciones (${staffMetrics.effectiveCount}/${staffMetrics.totalRecords} reg.)`}
+              tone={Number(staffMetrics.effectivePct) >= 85 ? 'emerald' : 'amber'}
+              icon={Calendar}
+            />
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
+            <h3 className="text-sm font-black text-slate-800 mb-3">Ausentismo por Rol y Día de la Semana</h3>
+            <div className="space-y-4">
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-100 text-slate-500 text-left">
+                      <th className="py-1.5 font-bold">Rol</th>
+                      <th className="py-1.5 font-bold text-right">Trabajado</th>
+                      <th className="py-1.5 font-bold text-right">Disponible</th>
+                      <th className="py-1.5 font-bold text-right">Aus/Lic</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {staffMetrics.byRole.map((r) => (
+                      <tr key={r.role}>
+                        <td className="py-2 font-bold text-slate-800">{r.role}</td>
+                        <td className="py-2 text-right text-emerald-700 font-semibold">{r.trabajado}</td>
+                        <td className="py-2 text-right text-blue-700 font-semibold">{r.disponible}</td>
+                        <td className="py-2 text-right text-rose-700 font-bold">{r.ausencias}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="pt-2 border-t border-slate-100">
+                <p className="text-[11px] font-bold text-slate-500 uppercase mb-2">Ausencias / Licencias por Día</p>
+                <div className="grid grid-cols-7 gap-1.5 text-center">
+                  {staffMetrics.byWeekday.map((wd) => (
+                    <div key={wd.day} className="bg-slate-50 rounded-lg p-2 border border-slate-100">
+                      <p className="text-[10px] font-bold text-slate-500">{wd.day}</p>
+                      <p className="text-sm font-black text-rose-600 mt-0.5">{wd.ausencias}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: CUMPLIMIENTO Y SERVICIO */}
+      {activeTab === 'servicio' && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <KpiCard
+              title="OTIF / Entregado"
+              value={`${serviceMetrics.otifPct}%`}
+              subtitle={`Corte: ${serviceMetrics.fechaCorte} (${serviceMetrics.statusCounts.ENTREGADO}/${serviceMetrics.total})`}
+              tone={Number(serviceMetrics.otifPct) >= 90 ? 'emerald' : 'amber'}
+              icon={CheckCircle2}
+            />
+            <KpiCard
+              title="Incidencias Negativas"
+              value={`${serviceMetrics.negativePct}%`}
+              subtitle={`No salió: ${serviceMetrics.statusCounts['NO SALIO']} · Cerrado: ${serviceMetrics.statusCounts['L. CERRADO']} · Rech: ${serviceMetrics.statusCounts.RECHAZADO}`}
+              tone={serviceMetrics.negativeTotal > 0 ? 'rose' : 'emerald'}
+              icon={AlertTriangle}
+            />
+            <KpiCard
+              title="2da Vuelta"
+              value={serviceMetrics.statusCounts['2DA VUELTA']}
+              subtitle={`En ruta: ${serviceMetrics.statusCounts['EN RUTA']} · Parcial: ${serviceMetrics.statusCounts.PARCIAL}`}
+              tone={serviceMetrics.statusCounts['2DA VUELTA'] > 0 ? 'amber' : 'emerald'}
+              icon={Clock}
+            />
+            <KpiCard
+              title="Tiendas Críticas con Incidencia"
+              value={serviceMetrics.criticalIncidents.length}
+              subtitle={`Monitoreadas: ${(tiendasCriticas || []).length} tiendas`}
+              tone={serviceMetrics.criticalIncidents.length > 0 ? 'rose' : 'emerald'}
+              icon={BarChart3}
+            />
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
+            <h3 className="text-sm font-black text-slate-800 mb-3">Pareto de Causales de No Entrega / 2da Vuelta (Estatus Diario)</h3>
+            {serviceMetrics.paretoCausales.length === 0 ? (
+              <p className="text-xs text-slate-500 py-3 text-center">Sin incidencias ni 2da vuelta registradas en el corte actual.</p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {serviceMetrics.paretoCausales.map((p) => (
+                  <div key={p.label} className="space-y-1 text-xs">
+                    <div className="flex justify-between font-semibold">
+                      <span className="text-slate-700">{p.label}</span>
+                      <span className="text-slate-900 font-bold">{p.count} ({p.pct}%)</span>
+                    </div>
+                    <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
+                      <div className="h-full bg-rose-500 rounded-full" style={{ width: `${p.pct}%` }} />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
+              <h3 className="text-sm font-black text-slate-800 mb-3">Cumplimiento (OTIF) por Cuenta</h3>
+              {serviceMetrics.accountList.length === 0 ? (
+                <p className="text-xs text-slate-500 py-6 text-center">No hay datos cargados en Estatus Diario.</p>
+              ) : (
+                <div className="overflow-x-auto max-h-80">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-slate-500 text-left">
+                        <th className="py-2 font-bold">Cuenta</th>
+                        <th className="py-2 font-bold text-right">Total</th>
+                        <th className="py-2 font-bold text-right">Entregado</th>
+                        <th className="py-2 font-bold text-right">Incidencias</th>
+                        <th className="py-2 font-bold text-right">OTIF</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {serviceMetrics.accountList.map((a) => (
+                        <tr key={a.cuenta}>
+                          <td className="py-2 font-bold text-slate-800">{a.cuenta}</td>
+                          <td className="py-2 text-right">{a.total}</td>
+                          <td className="py-2 text-right text-emerald-700 font-semibold">{a.entregado}</td>
+                          <td className="py-2 text-right text-rose-600 font-semibold">{a.incidencias}</td>
+                          <td className="py-2 text-right font-black text-slate-900">{a.otif}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
+              <h3 className="text-sm font-black text-slate-800 mb-3">Destinos con Mayor Incidencia de Entrega</h3>
+              {serviceMetrics.topIncidentDestinations.length === 0 ? (
+                <p className="text-xs text-slate-500 py-6 text-center">Sin incidencias por destino registradas en el corte actual.</p>
+              ) : (
+                <div className="overflow-x-auto max-h-80">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-slate-500 text-left">
+                        <th className="py-2 font-bold">Destino</th>
+                        <th className="py-2 font-bold">Cuenta</th>
+                        <th className="py-2 font-bold">Últ. Estado</th>
+                        <th className="py-2 font-bold text-right">Incidencias</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {serviceMetrics.topIncidentDestinations.map((d, idx) => (
+                        <tr key={`${d.destino}-${idx}`}>
+                          <td className="py-2 font-bold text-slate-800">{d.destino}</td>
+                          <td className="py-2 text-slate-600">{d.cuenta}</td>
+                          <td className="py-2">
+                            <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-700 font-bold text-[10px]">
+                              {d.ultimoEstado}
+                            </span>
+                          </td>
+                          <td className="py-2 text-right font-black text-rose-700">{d.count}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: PLANIFICACIÓN Y PROCESOS */}
+      {activeTab === 'procesos' && (
+        <div className="space-y-5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <KpiCard
+              title={`Cambios en Planificación (${windowDays}d)`}
+              value={processMetrics.recentChangesCount}
+              subtitle="Modificaciones registradas en Histórico de Cambios"
+              tone={processMetrics.recentChangesCount > 30 ? 'amber' : 'blue'}
+              icon={Layers}
+            />
+            <KpiCard
+              title="Rutas Cadena de Frío (RM)"
+              value={processMetrics.coldRoutesCount}
+              subtitle={`Congelado (C): ${processMetrics.ambCounts.C} · Refrigerado (R): ${processMetrics.ambCounts.R}`}
+              tone="blue"
+              icon={Snowflake}
+            />
+            <KpiCard
+              title="Alertas Frío / Lavado Vencido"
+              value={processMetrics.coldMismatchCount}
+              subtitle={`Evaluado sobre corte ${processMetrics.latestDateKey} (RM)`}
+              tone={processMetrics.coldMismatchCount > 0 ? 'rose' : 'emerald'}
+              icon={AlertTriangle}
+            />
+            <KpiCard
+              title={`Demanda Total m³ (${windowDays}d)`}
+              value={`${processMetrics.totalM3} m³`}
+              subtitle={`Variación ventana: ${Number(processMetrics.m3TrendPct) >= 0 ? '+' : ''}${processMetrics.m3TrendPct}%`}
+              tone="emerald"
+              icon={TrendingUp}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {/* Gráfico 1: Barras Combinadas (Apiladas) por Cliente */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-sm font-black text-slate-800">Rutas por Cliente (% Entregado + Redespacho)</h3>
+                <div className="flex items-center gap-3 text-[11px] font-bold">
+                  <span className="flex items-center gap-1 text-emerald-700"><span className="w-2.5 h-2.5 rounded-xs bg-emerald-500 inline-block" /> Entregado</span>
+                  <span className="flex items-center gap-1 text-amber-700"><span className="w-2.5 h-2.5 rounded-xs bg-amber-500 inline-block" /> Redespacho</span>
+                </div>
+              </div>
+              {serviceMetrics.accountList.length === 0 ? (
+                <p className="text-xs text-slate-500 py-6 text-center">Sin datos de Estatus Diario para comparar clientes.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <svg viewBox="0 0 460 225" className="w-full h-56">
+                    {[0, 25, 50, 75, 100].map((tick) => {
+                      const y = 185 - (tick * 1.5);
+                      return (
+                        <g key={tick}>
+                          <line x1="34" y1={y} x2="450" y2={y} stroke="#e2e8f0" strokeDasharray="3 3" />
+                          <text x="28" y={y + 3} textAnchor="end" fontSize="9" fill="#64748b">{tick}%</text>
+                        </g>
+                      );
+                    })}
+                    {serviceMetrics.accountList.slice(0, 7).map((a, idx) => {
+                      const colW = 58;
+                      const x = 48 + idx * colW;
+                      const entPct = Math.min(100, Number(a.otif));
+                      const redPct = Math.min(100 - entPct, Number(a.redespachoPct));
+                      const entH = entPct * 1.5;
+                      const redH = redPct * 1.5;
+                      const topY = 185 - entH - redH;
+                      return (
+                        <g key={a.cuenta}>
+                          {/* Base: Entregado */}
+                          <rect x={x} y={185 - entH} width="28" height={entH} rx="2" fill="#10b981" />
+                          {entH >= 16 && (
+                            <text x={x + 14} y={185 - entH / 2 + 3} textAnchor="middle" fontSize="8" fontWeight="bold" fill="#ffffff">
+                              {Math.round(entPct)}%
+                            </text>
+                          )}
+                          {/* Combinado encima: Redespacho */}
+                          {redH > 0 && (
+                            <rect x={x} y={topY} width="28" height={redH} rx="2" fill="#f59e0b" />
+                          )}
+                          {Number(a.redespachoPct) > 0 && (
+                            <text x={x + 14} y={topY - 4} textAnchor="middle" fontSize="8" fontWeight="bold" fill="#b45309">
+                              {Math.round(Number(a.redespachoPct))}%
+                            </text>
+                          )}
+                          <text x={x + 14} y="202" textAnchor="middle" fontSize="9" fontWeight="bold" fill="#334155">
+                            {String(a.cuenta).slice(0, 8)}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </svg>
+                </div>
+              )}
+            </div>
+
+            {/* Gráfico 2: Demanda m3 con valores arriba de cada barra, línea de tendencia y clientes con mayor crecimiento */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="text-sm font-black text-slate-800">Demanda m³ y Línea de Tendencia</h3>
+                <span className={`px-2 py-0.5 rounded-full text-[11px] font-black ${
+                  Number(processMetrics.m3TrendPct) >= 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                }`}>
+                  {Number(processMetrics.m3TrendPct) >= 0 ? '↗ +' : '↘ '}{processMetrics.m3TrendPct}% tendencia
+                </span>
+              </div>
+              {processMetrics.dayM3.length === 0 ? (
+                <p className="text-xs text-slate-500 py-6 text-center">Sin datos de volumen (m³) en la ventana seleccionada.</p>
+              ) : (
+                <div className="space-y-4">
+                  <svg viewBox="0 0 460 135" className="w-full h-36">
+                    {(() => {
+                      const slice = processMetrics.dayM3.slice(-10);
+                      const maxM3 = Math.max(...slice.map((d) => d.m3), 1);
+                      const step = 420 / Math.max(slice.length, 1);
+                      const points = slice.map((d, i) => {
+                        const barH = Math.max(4, (d.m3 / maxM3) * 82);
+                        const xCenter = 20 + i * step + step / 2;
+                        const yTop = 108 - barH;
+                        return { xCenter, yTop, barH, d };
+                      });
+                      const trendColor = Number(processMetrics.m3TrendPct) >= 0 ? '#10b981' : '#ef4444';
+                      const polylinePts = points.map((p) => `${p.xCenter},${p.yTop}`).join(' ');
+
+                      return (
+                        <g>
+                          <line x1="15" y1="108" x2="445" y2="108" stroke="#cbd5e1" />
+                          {points.map((p, i) => {
+                            const w = Math.max(12, step - 12);
+                            const x = p.xCenter - w / 2;
+                            return (
+                              <g key={p.d.iso}>
+                                <rect x={x} y={p.yTop} width={w} height={p.barH} rx="3" fill="#2563eb" fillOpacity="0.85" />
+                                <text x={p.xCenter} y={p.yTop - 5} textAnchor="middle" fontSize="8" fontWeight="bold" fill="#1e3a8a">
+                                  {Math.round(p.d.m3)}
+                                </text>
+                                <text x={p.xCenter} y="123" textAnchor="middle" fontSize="8" fill="#64748b">
+                                  {p.d.iso.slice(8, 10)}/{p.d.iso.slice(5, 7)}
+                                </text>
+                              </g>
+                            );
+                          })}
+                          {points.length > 1 && (
+                            <polyline
+                              fill="none"
+                              stroke={trendColor}
+                              strokeWidth="2.5"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              points={polylinePts}
+                            />
+                          )}
+                          {points.map((p) => (
+                            <circle key={`dot-${p.d.iso}`} cx={p.xCenter} cy={p.yTop} r="3" fill={trendColor} stroke="#ffffff" strokeWidth="1" />
+                          ))}
+                        </g>
+                      );
+                    })()}
+                  </svg>
+
+                  <div className="pt-2 border-t border-slate-100">
+                    <p className="text-[11px] font-bold text-slate-500 uppercase mb-2">Clientes con Mayor Crecimiento en m³</p>
+                    {processMetrics.clientGrowthList.length === 0 ? (
+                      <p className="text-xs text-slate-400">Se requieren al menos 2 días en el rango para calcular crecimiento.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {processMetrics.clientGrowthList.map((c) => (
+                          <div key={c.client} className="flex items-center justify-between bg-slate-50 border border-slate-100 rounded-lg px-2.5 py-1.5 text-xs">
+                            <span className="font-bold text-slate-800 truncate">{c.client}</span>
+                            <span className="font-black text-emerald-700 shrink-0">
+                              +{c.growthPct}% ({c.deltaM3 >= 0 ? '+' : ''}{c.deltaM3} m³)
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
+            <h3 className="text-sm font-black text-slate-800 mb-2">Resumen del Último Corte Planificado ({processMetrics.latestDateKey} · RM)</h3>
+            <p className="text-xs text-slate-600">
+              Total de rutas en el corte: <strong>{processMetrics.latestRoutesCount}</strong> — Distribución por ambiente:{' '}
+              <span className="font-bold text-sky-700">Congelado (C): {processMetrics.ambCounts.C}</span>,{' '}
+              <span className="font-bold text-amber-700">Refrigerado (R): {processMetrics.ambCounts.R}</span>,{' '}
+              <span className="font-bold text-emerald-700">Seco (S): {processMetrics.ambCounts.S}</span>.
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
