@@ -574,14 +574,19 @@ export default function Indicadores() {
         }))
       : (() => {
           const pd = estatusSnapshot?.processedData;
+          const snapIso = estatusSnapshot?.fechaIso || pd?.fechaIso || dmyToIso(estatusSnapshot?.fechaCorte || pd?.fechaCorteDmy);
+          const inRange = Boolean(snapIso && snapIso >= startDate && snapIso <= endDate);
+          const satOk = includeSaturdays || !snapIso || new Date(`${snapIso}T12:00:00`).getDay() !== 6;
+          if (!pd || !inRange || !satOk) return [];
+
           const rep1Candidate = pd?.rep1?.matrix || pd?.rep1;
           const isPivotObj = pd && !Array.isArray(pd) && Array.isArray(rep1Candidate);
-          return pd ? [{
+          return [{
             rep1Rows: isPivotObj ? rep1Candidate : [],
             flatRows: Array.isArray(pd) ? pd : [],
             redespachosList: pd && !Array.isArray(pd) && Array.isArray(pd.redespachosList) ? pd.redespachosList : [],
             fechaLabel: estatusSnapshot?.fechaCorte || pd?.fechaCorteDmy || 'Sin corte cargado'
-          }] : [];
+          }];
         })();
 
     const statusCounts = {
@@ -618,12 +623,18 @@ export default function Indicadores() {
           const enRuta = Number(r['EN RUTA'] || 0);
           const cdc = Number(r['CDC'] || 0);
           const segVuelta = Number(r['2DA VUELTA'] || 0);
-          const redesp = Number(r['REDESPACHO'] || 0);
+          let redesp = Number(r['REDESPACHO'] || 0);
+          Object.keys(r).forEach((k) => {
+            if (k !== 'REDESPACHO' && String(k).toUpperCase().includes('REDESPACHO')) {
+              redesp += Number(r[k] || 0);
+            }
+          });
           const noSalio = Number(r['NO SALIO'] || 0);
           const lCerrado = Number(r['L. CERRADO'] || 0);
           const rechazado = Number(r['RECHAZADO'] || 0);
           const parcial = Number(r['PARCIAL'] || 0);
           const retornando = Number(r['RETORNANDO'] || 0);
+          const enProceso = enPunto + enRuta + cdc;
 
           total += rowTotal;
           statusCounts.ENTREGADO += ent;
@@ -640,12 +651,13 @@ export default function Indicadores() {
 
           const neg = noSalio + lCerrado + rechazado + parcial + retornando;
           if (!byAccount[cuenta]) {
-            byAccount[cuenta] = { cuenta, total: 0, entregado: 0, incidencias: 0, segundaVuelta: 0 };
+            byAccount[cuenta] = { cuenta, total: 0, entregado: 0, incidencias: 0, segundaVuelta: 0, enProceso: 0 };
           }
           byAccount[cuenta].total += rowTotal;
           byAccount[cuenta].entregado += ent;
           byAccount[cuenta].incidencias += neg;
           byAccount[cuenta].segundaVuelta += segVuelta + redesp;
+          byAccount[cuenta].enProceso += enProceso;
         });
       } else {
         total += snap.flatRows.length;
@@ -734,14 +746,16 @@ export default function Indicadores() {
       .map((a) => ({
         ...a,
         otif: a.total > 0 ? ((a.entregado / a.total) * 100).toFixed(1) : '0.0',
-        redespachoPct: a.total > 0 ? ((a.segundaVuelta / a.total) * 100).toFixed(1) : '0.0'
+        redespachoPct: a.total > 0 ? ((a.segundaVuelta / a.total) * 100).toFixed(1) : '0.0',
+        enProcesoPct: a.total > 0 ? (((a.enProceso || 0) / a.total) * 100).toFixed(1) : '0.0',
+        incidenciasPct: a.total > 0 ? ((a.incidencias / a.total) * 100).toFixed(1) : '0.0'
       }))
       .sort((a, b) => b.total - a.total);
 
     return {
       fechaCorte: filteredHist.length > 0
         ? `${filteredHist.length} día(s) (${startDate} → ${endDate})`
-        : (estatusSnapshot?.fechaCorte || estatusSnapshot?.processedData?.fechaCorteDmy || 'Sin corte cargado'),
+        : (snapshotsToUse.length > 0 ? snapshotsToUse[0].fechaLabel : `Sin datos guardados (${startDate} → ${endDate})`),
       hasHistoricalDays: filteredHist.length > 0,
       total,
       statusCounts,
@@ -1393,17 +1407,21 @@ export default function Indicadores() {
           </div>
 
           <div className="grid grid-cols-1 gap-5">
-            {/* Gráfico 1: Barras Combinadas (Apiladas) por Cliente - Tamaño Grande */}
+            {/* Gráfico 1: Barras Combinadas (Apiladas al 100%) por Cliente - Tamaño Grande */}
             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="text-sm font-black text-slate-800">Rutas por Cliente (% Entregado + Redespacho)</h3>
-                <div className="flex items-center gap-3 text-xs font-bold">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h3 className="text-sm font-black text-slate-800">Rutas por Cliente (% Entregado + Redespacho + En Ruta/Inc.)</h3>
+                <div className="flex flex-wrap items-center gap-3 text-xs font-bold">
                   <span className="flex items-center gap-1.5 text-emerald-700"><span className="w-3 h-3 rounded-xs bg-emerald-500 inline-block" /> Entregado</span>
                   <span className="flex items-center gap-1.5 text-amber-700"><span className="w-3 h-3 rounded-xs bg-amber-500 inline-block" /> Redespacho</span>
+                  <span className="flex items-center gap-1.5 text-slate-600"><span className="w-3 h-3 rounded-xs bg-slate-300 inline-block" /> En Ruta / CDC</span>
+                  <span className="flex items-center gap-1.5 text-rose-700"><span className="w-3 h-3 rounded-xs bg-rose-500 inline-block" /> Incidencias</span>
                 </div>
               </div>
               {serviceMetrics.accountList.length === 0 ? (
-                <p className="text-xs text-slate-500 py-8 text-center">Sin datos de Estatus Diario para comparar clientes.</p>
+                <p className="text-xs text-slate-500 py-8 text-center">
+                  No hay datos de Estatus Diario guardados para el rango {startDate} → {endDate}. Carga el Excel de esos días en Estatus Diario para ver su gráfico.
+                </p>
               ) : (
                 <div className="overflow-x-auto">
                   <svg viewBox="0 0 820 270" className="w-full h-72 min-w-[600px]">
@@ -1423,25 +1441,43 @@ export default function Indicadores() {
                       const x = xCenter - barW / 2;
                       const entPct = Math.min(100, Number(a.otif));
                       const redPct = Math.min(100 - entPct, Number(a.redespachoPct));
+                      const procPct = Math.min(100 - entPct - redPct, Number(a.enProcesoPct || 0));
+                      const incPct = Math.max(0, 100 - entPct - redPct - procPct);
+
                       const entH = entPct * 1.85;
                       const redH = redPct * 1.85;
-                      const topY = 220 - entH - redH;
+                      const procH = procPct * 1.85;
+                      const incH = incPct * 1.85;
+
+                      const yEnt = 220 - entH;
+                      const yRed = yEnt - redH;
+                      const yProc = yRed - procH;
+                      const yInc = yProc - incH;
+
                       return (
                         <g key={a.cuenta}>
-                          {entH > 0 && (
-                            <rect x={x} y={220 - entH} width={barW} height={entH} rx="3" fill="#10b981" />
-                          )}
-                          {Math.round(entPct) > 0 && entH >= 18 && (
-                            <text x={xCenter} y={220 - entH / 2 + 4} textAnchor="middle" fontSize="10" fontWeight="bold" fill="#ffffff">
+                          {entH > 0 && <rect x={x} y={yEnt} width={barW} height={entH} fill="#10b981" />}
+                          {Math.round(entPct) > 0 && entH >= 16 && (
+                            <text x={xCenter} y={yEnt + entH / 2 + 4} textAnchor="middle" fontSize="10" fontWeight="bold" fill="#ffffff">
                               {Math.round(entPct)}%
                             </text>
                           )}
-                          {redH > 0 && (
-                            <rect x={x} y={topY} width={barW} height={redH} rx="3" fill="#f59e0b" />
-                          )}
-                          {Math.round(Number(a.redespachoPct)) > 0 && (
-                            <text x={xCenter} y={topY - 5} textAnchor="middle" fontSize="10" fontWeight="bold" fill="#b45309">
+                          {redH > 0 && <rect x={x} y={yRed} width={barW} height={redH} fill="#f59e0b" />}
+                          {Math.round(Number(a.redespachoPct)) > 0 && redH >= 14 && (
+                            <text x={xCenter} y={yRed + redH / 2 + 4} textAnchor="middle" fontSize="9" fontWeight="bold" fill="#ffffff">
                               {Math.round(Number(a.redespachoPct))}%
+                            </text>
+                          )}
+                          {procH > 0 && <rect x={x} y={yProc} width={barW} height={procH} fill="#cbd5e1" />}
+                          {Math.round(procPct) > 0 && procH >= 16 && (
+                            <text x={xCenter} y={yProc + procH / 2 + 4} textAnchor="middle" fontSize="9" fontWeight="bold" fill="#334155">
+                              {Math.round(procPct)}%
+                            </text>
+                          )}
+                          {incH > 0 && <rect x={x} y={yInc} width={barW} height={incH} fill="#ef4444" />}
+                          {Math.round(incPct) > 0 && incH >= 14 && (
+                            <text x={xCenter} y={yInc + incH / 2 + 4} textAnchor="middle" fontSize="9" fontWeight="bold" fill="#ffffff">
+                              {Math.round(incPct)}%
                             </text>
                           )}
                           <text x={xCenter} y="242" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#334155">
