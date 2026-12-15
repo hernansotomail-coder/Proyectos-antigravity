@@ -6,11 +6,11 @@ import {
   CheckCircle2, AlertTriangle, Building2, Fuel, TrendingUp, Layers, 
   Search, Copy, Check, Info, FileText, ArrowUpRight, BarChart3,
   Truck, ShieldCheck, XCircle, X, Eye, Clock, LayoutDashboard,
-  Camera, Image as ImageIcon
+  Camera, Image as ImageIcon, Trash2
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from './ui/Button';
-import { usePlanningStore, normalizeDate } from '../store/planningStore';
+import { usePlanningStore, normalizeDate, computeDispMetricsSummary, getUncoveredRouteKey } from '../store/planningStore';
 import { useTiendasCriticasStore, normalizeDestino } from '../store/tiendasCriticasStore';
 import { useAuthStore } from '../store/authStore';
 import { supabase } from '../lib/supabase';
@@ -251,6 +251,7 @@ export function isEstatusRecordValid(record, referenceDate = new Date()) {
 
 export default function EstatusDiario() {
   const { user } = useAuthStore();
+  const isSuperadmin = String(user?.username || '').trim().toLowerCase() === 'superadmin';
 
   // Pestaña principal activa: 'matrices' (Reporte y Matrices) o 'carga' (Carga de Información)
   const [mainTab, setMainTab] = useState('matrices');
@@ -265,6 +266,7 @@ export default function EstatusDiario() {
   const [processedData, setProcessedData] = useState(null);
   const [remoteInfo, setRemoteInfo] = useState(null); // { uploadedBy, savedAt, dateChile }
   const [cachedDispMetrics, setCachedDispMetrics] = useState(null);
+  const [dismissedUncoveredRoutes, setDismissedUncoveredRoutes] = useState([]);
 
   // Sub-pestañas de filtro de tablas
   const [activeTab, setActiveTab] = useState('all'); // 'all', 'rep4', 'rep2', 'rep3', 'rep1'
@@ -321,6 +323,7 @@ export default function EstatusDiario() {
           setProcessedData(null);
           setRemoteInfo(null);
           setCachedDispMetrics(null);
+          setDismissedUncoveredRoutes([]);
         }
         return;
       }
@@ -339,6 +342,9 @@ export default function EstatusDiario() {
       setProcessedData(record.processedData);
       if (record.fechaCorte) setFechaCorte(record.fechaCorte);
       if (record.dispMetrics) setCachedDispMetrics(record.dispMetrics);
+      setDismissedUncoveredRoutes(
+        Array.isArray(record.dismissedUncoveredRoutes) ? record.dismissedUncoveredRoutes : []
+      );
       setRemoteInfo({
         uploadedBy: record.uploadedBy || 'Usuario',
         savedAt: record.savedAt,
@@ -363,6 +369,7 @@ export default function EstatusDiario() {
         setProcessedData(null);
         setRemoteInfo(null);
         setCachedDispMetrics(null);
+        setDismissedUncoveredRoutes([]);
         if (notifyUser) {
           toast.info('El estatus diario fue reiniciado desde otro computador.');
         }
@@ -531,6 +538,7 @@ export default function EstatusDiario() {
       setProcessedData(null);
       setRemoteInfo(null);
       setCachedDispMetrics(null);
+      setDismissedUncoveredRoutes([]);
       setFile(null);
       setWorkbook(null);
       await supabase.from('planning_assignments').delete().eq('fecha', '__estatus_diario__');
@@ -704,59 +712,115 @@ export default function EstatusDiario() {
 
   // Métricas de Rutas Cubiertas vs No Cubiertas calculadas localmente
   const dispMetrics = useMemo(() => {
-    if (!activeDispRows || activeDispRows.length === 0) {
-      return {
-        total: 0,
-        cubiertas: 0,
-        noCubiertas: 0,
-        pctCubiertas: 0,
-        rutasCubiertas: [],
-        rutasNoCubiertas: [],
-        hasData: false
-      };
-    }
-
-    const cubiertas = [];
-    const noCubiertas = [];
-
-    activeDispRows.forEach(r => {
-      const cond = String(r.conductor_name || r.conductor || '').trim();
-      const hasCond = cond !== '' && cond.toLowerCase() !== 'sin asignar';
-      
-      const cam = String(r.camion || r.patente || '').trim();
-      const hasCam = cam !== '' && cam.toLowerCase() !== 'sin asignar';
-
-      if (hasCond && hasCam) {
-        cubiertas.push(r);
-      } else {
-        noCubiertas.push({
-          ...r,
-          missingCond: !hasCond,
-          missingCam: !hasCam
-        });
-      }
-    });
-
-    const total = activeDispRows.length;
-    const pct = total > 0 ? (cubiertas.length / total) * 100 : 0;
-
-    return {
-      total,
-      cubiertas: cubiertas.length,
-      noCubiertas: noCubiertas.length,
-      pctCubiertas: pct,
-      rutasCubiertas: cubiertas,
-      rutasNoCubiertas: noCubiertas,
-      hasData: true
-    };
-  }, [activeDispRows]);
+    return computeDispMetricsSummary(activeDispRows, dismissedUncoveredRoutes);
+  }, [activeDispRows, dismissedUncoveredRoutes]);
 
   // Métricas efectivas: si el equipo actual ya calculó métricas las usa; si no, utiliza las cacheadas desde Supabase
   const effectiveDisp = useMemo(() => {
     if (dispMetrics.hasData) return dispMetrics;
-    if (cachedDispMetrics && cachedDispMetrics.hasData) return cachedDispMetrics;
+    if (cachedDispMetrics && cachedDispMetrics.hasData) {
+      if (!dismissedUncoveredRoutes || dismissedUncoveredRoutes.length === 0) {
+        return cachedDispMetrics;
+      }
+      const dismissedSet = new Set(dismissedUncoveredRoutes.map(k => String(k || '').trim()).filter(Boolean));
+      const remaining = (cachedDispMetrics.rutasNoCubiertas || []).filter((r, i) => {
+        const key = r.routeKey || getUncoveredRouteKey(r, i);
+        return !dismissedSet.has(key);
+      });
+      const total = cachedDispMetrics.total || 0;
+      const noCubiertas = remaining.length;
+      const cubiertas = Math.max(0, total - noCubiertas);
+      return {
+        ...cachedDispMetrics,
+        cubiertas,
+        noCubiertas,
+        pctCubiertas: total > 0 ? (cubiertas / total) * 100 : 0,
+        rutasNoCubiertas: remaining
+      };
+    }
     return dispMetrics;
-  }, [dispMetrics, cachedDispMetrics]);
+  }, [dispMetrics, cachedDispMetrics, dismissedUncoveredRoutes]);
+
+  // Quitar una ruta de "Rutas No Cubiertas" (solo superadmin, ej. rutas que salen sin Auxiliar)
+  const handleDismissUncoveredRoute = async (routeItem, idx) => {
+    if (!isSuperadmin) return;
+    const routeKey = routeItem.routeKey || getUncoveredRouteKey(routeItem, idx);
+    const nextDismissed = Array.from(new Set([...dismissedUncoveredRoutes, routeKey]));
+    setDismissedUncoveredRoutes(nextDismissed);
+
+    const baseMetrics = dispMetrics.hasData
+      ? computeDispMetricsSummary(activeDispRows, nextDismissed)
+      : (() => {
+          const dismissedSet = new Set(nextDismissed.map(k => String(k || '').trim()).filter(Boolean));
+          const remaining = (effectiveDisp.rutasNoCubiertas || []).filter((r, i) => {
+            const k = r.routeKey || getUncoveredRouteKey(r, i);
+            return !dismissedSet.has(k);
+          });
+          const total = effectiveDisp.total || 0;
+          const noCubiertas = remaining.length;
+          const cubiertas = Math.max(0, total - noCubiertas);
+          return {
+            ...effectiveDisp,
+            cubiertas,
+            noCubiertas,
+            pctCubiertas: total > 0 ? (cubiertas / total) * 100 : 0,
+            rutasNoCubiertas: remaining,
+            hasData: true
+          };
+        })();
+
+    setCachedDispMetrics(baseMetrics);
+
+    try {
+      const nowIso = new Date().toISOString();
+      let baseRecord = loadEstatusLocalCache();
+
+      const { data: remoteRow } = await supabase
+        .from('planning_assignments')
+        .select('assignments')
+        .eq('fecha', '__estatus_diario__')
+        .maybeSingle();
+
+      if (remoteRow?.assignments) {
+        baseRecord = remoteRow.assignments;
+      }
+
+      if (baseRecord) {
+        const updatedRecord = {
+          ...baseRecord,
+          dispMetrics: baseMetrics,
+          dismissedUncoveredRoutes: nextDismissed,
+          savedAt: nowIso
+        };
+
+        saveEstatusLocalCache(updatedRecord);
+        lastSavedAtRef.current = nowIso;
+        lastUpdatedAtRef.current = nowIso;
+
+        await supabase
+          .from('planning_assignments')
+          .upsert({
+            fecha: '__estatus_diario__',
+            assignments: updatedRecord,
+            updated_at: nowIso
+          }, { onConflict: 'fecha' });
+
+        if (channelRef.current) {
+          try {
+            await channelRef.current.send({
+              type: 'broadcast',
+              event: 'estatus_diario_updated',
+              payload: { record: updatedRecord, updatedAt: nowIso }
+            });
+          } catch (bErr) {}
+        }
+      }
+      toast.success(`Ruta ${routeItem.ruta || `#${idx + 1}`} quitada de Rutas No Cubiertas.`);
+    } catch (err) {
+      console.warn('Error al persistir ruta quitada de no cubiertas:', err);
+      toast.warning('Ruta quitada localmente, pero hubo un error al sincronizar con el servidor.');
+    }
+  };
 
   // Manejo de carga de archivo Excel
   const handleFileUpload = (selectedFile) => {
@@ -1222,36 +1286,21 @@ export default function EstatusDiario() {
         rep4: rep4Rows
       };
 
+      const isSameFecha = normalizeDate(processedData?.fechaCorteDmy || '') === normalizeDate(targetDmy);
+      const activeDismissed = isSameFecha ? dismissedUncoveredRoutes : [];
+      if (!isSameFecha) setDismissedUncoveredRoutes([]);
+
       setProcessedData(dataToSave);
       const todayChile = getChileLocalDateString(new Date());
 
       // Calcular métricas de disponibilización actuales para persistirlas junto con el reporte
-      let metricsToSave = dispMetrics.hasData ? dispMetrics : null;
+      let metricsToSave = dispMetrics.hasData
+        ? (isSameFecha ? dispMetrics : computeDispMetricsSummary(activeDispRows, []))
+        : null;
 
       // Si no estaban calculadas aún, computarlas desde ruteoRowsForDate
       if (!metricsToSave && Array.isArray(ruteoRowsForDate) && ruteoRowsForDate.length > 0) {
-        const cubiertas = [];
-        const noCubiertas = [];
-        ruteoRowsForDate.forEach(r => {
-          const cond = String(r.conductor_name || r.conductor || '').trim();
-          const hasCond = cond !== '' && cond.toLowerCase() !== 'sin asignar';
-          const cam = String(r.camion || r.patente || '').trim();
-          const hasCam = cam !== '' && cam.toLowerCase() !== 'sin asignar';
-          if (hasCond && hasCam) {
-            cubiertas.push(r);
-          } else {
-            noCubiertas.push({ ...r, missingCond: !hasCond, missingCam: !hasCam });
-          }
-        });
-        metricsToSave = {
-          total: ruteoRowsForDate.length,
-          cubiertas: cubiertas.length,
-          noCubiertas: noCubiertas.length,
-          pctCubiertas: (cubiertas.length / ruteoRowsForDate.length) * 100,
-          rutasCubiertas: cubiertas,
-          rutasNoCubiertas: noCubiertas,
-          hasData: true
-        };
+        metricsToSave = computeDispMetricsSummary(ruteoRowsForDate, activeDismissed);
       }
 
       if (metricsToSave) {
@@ -1261,15 +1310,21 @@ export default function EstatusDiario() {
           cubiertas: metricsToSave.cubiertas,
           noCubiertas: metricsToSave.noCubiertas,
           pctCubiertas: metricsToSave.pctCubiertas,
-          rutasNoCubiertas: (metricsToSave.rutasNoCubiertas || []).map(r => ({
+          rutasNoCubiertas: (metricsToSave.rutasNoCubiertas || []).map((r, idx) => ({
+            routeKey: r.routeKey || getUncoveredRouteKey(r, idx),
             ruta: r.ruta,
             cliente: r.cliente,
             servicio: r.servicio,
             conductor_name: r.conductor_name,
             conductor: r.conductor,
+            aux1_name: r.aux1_name,
+            aux2_name: r.aux2_name,
+            auxiliar: r.auxiliar,
+            auxiliar_name: r.auxiliar_name,
             camion: r.camion,
             patente: r.patente,
             missingCond: r.missingCond,
+            missingAux: r.missingAux,
             missingCam: r.missingCam
           })),
           hasData: true
@@ -1281,6 +1336,7 @@ export default function EstatusDiario() {
       const payload = {
         processedData: dataToSave,
         dispMetrics: metricsToSave,
+        dismissedUncoveredRoutes: activeDismissed,
         fechaCorte: isoToDmy(isoTarget),
         dateChile: todayChile,
         savedAt: nowIso,
@@ -1648,6 +1704,7 @@ export default function EstatusDiario() {
                   estatusDiario: {
                     processedData,
                     dispMetrics: effectiveDisp,
+                    dismissedUncoveredRoutes,
                     fechaCorte: processedData?.fechaCorteDmy || fechaCorte,
                     savedAt: remoteInfo?.savedAt || new Date().toISOString(),
                     uploadedBy: remoteInfo?.uploadedBy || user?.name || 'Usuario'
@@ -1662,6 +1719,11 @@ export default function EstatusDiario() {
               if (dayData.estatusDiario.dispMetrics) {
                 setCachedDispMetrics(dayData.estatusDiario.dispMetrics);
               }
+              setDismissedUncoveredRoutes(
+                Array.isArray(dayData.estatusDiario.dismissedUncoveredRoutes)
+                  ? dayData.estatusDiario.dismissedUncoveredRoutes
+                  : []
+              );
               setRemoteInfo({
                 uploadedBy: `${dayData.estatusDiario.uploadedBy || 'Drive'} (Respaldo Histórico)`,
                 savedAt: dayData.estatusDiario.savedAt || new Date().toISOString(),
@@ -1873,7 +1935,7 @@ export default function EstatusDiario() {
                   </div>
                   <p className="text-[10px] text-slate-500 mt-0.5 truncate">
                     {effectiveDisp.hasData 
-                      ? (effectiveDisp.noCubiertas === 0 ? '¡100% rutas con chofer y camión!' : `${effectiveDisp.noCubiertas} rutas pendientes`)
+                      ? (effectiveDisp.noCubiertas === 0 ? '¡100% rutas con conductor, auxiliar y camión!' : `${effectiveDisp.noCubiertas} rutas pendientes`)
                       : 'Sin disponibilización para la fecha'}
                   </p>
                 </div>
@@ -2730,7 +2792,7 @@ export default function EstatusDiario() {
       {/* Modal Detalle Rutas no Cubiertas en Disponibilización */}
       {showUncoveredModal && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-200 overflow-hidden flex flex-col max-h-[85vh] animate-in fade-in duration-200">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full border border-slate-200 overflow-hidden flex flex-col max-h-[85vh] animate-in fade-in duration-200">
             <div className="p-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center font-bold">
@@ -2741,7 +2803,7 @@ export default function EstatusDiario() {
                     Rutas No Cubiertas en Disponibilización ({processedData?.fechaCorteDmy || fechaCorte})
                   </h3>
                   <p className="text-xs text-slate-500">
-                    {effectiveDisp.noCubiertas} de {effectiveDisp.total} rutas tienen conductor o camión pendiente de asignación
+                    {effectiveDisp.noCubiertas} de {effectiveDisp.total} rutas tienen conductor, auxiliar o camión pendiente de asignación
                   </p>
                 </div>
               </div>
@@ -2754,46 +2816,84 @@ export default function EstatusDiario() {
             </div>
 
             <div className="p-4 overflow-y-auto flex-1">
-              <table className="w-full text-xs text-left border-collapse">
-                <thead>
-                  <tr className="bg-slate-100 text-slate-700 font-bold text-[11px] uppercase">
-                    <th className="py-2.5 px-3 border-b border-slate-200">Ruta</th>
-                    <th className="py-2.5 px-3 border-b border-slate-200">Destino / Cliente</th>
-                    <th className="py-2.5 px-3 border-b border-slate-200">Conductor</th>
-                    <th className="py-2.5 px-3 border-b border-slate-200">Camión</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {effectiveDisp.rutasNoCubiertas.map((r, i) => (
-                    <tr key={i} className="hover:bg-slate-50">
-                      <td className="py-2.5 px-3 font-bold text-slate-800">
-                        {r.ruta || `Ruta #${i + 1}`}
-                      </td>
-                      <td className="py-2.5 px-3 text-slate-600">
-                        {r.cliente || r.servicio || '-'}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        {r.missingCond ? (
-                          <span className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
-                            Sin Conductor
-                          </span>
-                        ) : (
-                          <span className="text-slate-700 font-medium">{r.conductor_name || r.conductor}</span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3">
-                        {r.missingCam ? (
-                          <span className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
-                            Sin Camión
-                          </span>
-                        ) : (
-                          <span className="text-slate-700 font-medium">{r.camion || r.patente}</span>
-                        )}
-                      </td>
+              {effectiveDisp.rutasNoCubiertas.length === 0 ? (
+                <div className="py-8 text-center text-slate-500 text-xs font-medium">
+                  No hay rutas pendientes de cobertura.
+                </div>
+              ) : (
+                <table className="w-full text-xs text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-100 text-slate-700 font-bold text-[11px] uppercase">
+                      <th className="py-2.5 px-3 border-b border-slate-200">Ruta</th>
+                      <th className="py-2.5 px-3 border-b border-slate-200">Destino / Cliente</th>
+                      <th className="py-2.5 px-3 border-b border-slate-200">Conductor</th>
+                      <th className="py-2.5 px-3 border-b border-slate-200">Auxiliar</th>
+                      <th className="py-2.5 px-3 border-b border-slate-200">Camión</th>
+                      {isSuperadmin && (
+                        <th className="py-2.5 px-3 border-b border-slate-200 text-right">Acción</th>
+                      )}
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {effectiveDisp.rutasNoCubiertas.map((r, i) => {
+                      const auxDisplay = [r.aux1_name || r.auxiliar || r.auxiliar_name || r.aux1, r.aux2_name || r.aux2]
+                        .map(v => String(v || '').trim())
+                        .filter(v => v && v.toLowerCase() !== 'sin asignar')
+                        .join(' / ');
+                      return (
+                        <tr key={r.routeKey || r.ruta || i} className="hover:bg-slate-50">
+                          <td className="py-2.5 px-3 font-bold text-slate-800">
+                            {r.ruta || `Ruta #${i + 1}`}
+                          </td>
+                          <td className="py-2.5 px-3 text-slate-600">
+                            {r.cliente || r.servicio || '-'}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            {r.missingCond ? (
+                              <span className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
+                                Sin Conductor
+                              </span>
+                            ) : (
+                              <span className="text-slate-700 font-medium">{r.conductor_name || r.conductor}</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            {r.missingAux ? (
+                              <span className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
+                                Sin Auxiliar
+                              </span>
+                            ) : (
+                              <span className="text-slate-700 font-medium">{auxDisplay || '-'}</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3">
+                            {r.missingCam ? (
+                              <span className="text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">
+                                Sin Camión
+                              </span>
+                            ) : (
+                              <span className="text-slate-700 font-medium">{r.camion || r.patente}</span>
+                            )}
+                          </td>
+                          {isSuperadmin && (
+                            <td className="py-2.5 px-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() => handleDismissUncoveredRoute(r, i)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors"
+                                title="Quitar de Rutas No Cubiertas (Solo superadmin)"
+                              >
+                                <Trash2 size={12} />
+                                <span>Quitar</span>
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
             </div>
 
             <div className="p-3 bg-slate-50 border-t border-slate-200 flex justify-end">

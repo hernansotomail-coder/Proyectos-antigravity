@@ -325,7 +325,14 @@ export const withTimeout = (promise, ms = 35000) => {
   });
 };
 
-export const computeDispMetricsSummary = (rows = []) => {
+export const getUncoveredRouteKey = (r, fallbackIdx = 0) => {
+  const ruta = String(r?.ruta || '').trim();
+  if (ruta) return ruta;
+  const id = String(r?.id || '').trim();
+  return id || `idx-${fallbackIdx}`;
+};
+
+export const computeDispMetricsSummary = (rows = [], dismissedRoutes = []) => {
   if (!Array.isArray(rows) || rows.length === 0) {
     return {
       total: 0,
@@ -336,34 +343,49 @@ export const computeDispMetricsSummary = (rows = []) => {
       hasData: false
     };
   }
-  const cubiertas = [];
+  const dismissedSet = new Set(
+    (Array.isArray(dismissedRoutes) ? dismissedRoutes : []).map(k => String(k || '').trim()).filter(Boolean)
+  );
+  const isAssigned = (val) => {
+    const clean = String(val || '').trim();
+    return clean !== '' && clean.toLowerCase() !== 'sin asignar';
+  };
+
+  let cubiertasCount = 0;
   const noCubiertas = [];
-  rows.forEach(r => {
-    const cond = String(r.conductor_name || r.conductor || '').trim();
-    const hasCond = cond !== '' && cond.toLowerCase() !== 'sin asignar';
-    const cam = String(r.camion || r.patente || '').trim();
-    const hasCam = cam !== '' && cam.toLowerCase() !== 'sin asignar';
-    if (hasCond && hasCam) {
-      cubiertas.push(r);
+  rows.forEach((r, idx) => {
+    const hasCond = isAssigned(r.conductor_name || r.conductor);
+    const hasAux = isAssigned(r.aux1_name || r.auxiliar || r.auxiliar_name || r.aux1) || isAssigned(r.aux2_name || r.aux2);
+    const hasCam = isAssigned(r.camion || r.patente);
+    const routeKey = getUncoveredRouteKey(r, idx);
+
+    if ((hasCond && hasAux && hasCam) || dismissedSet.has(routeKey)) {
+      cubiertasCount++;
     } else {
       noCubiertas.push({
+        routeKey,
         ruta: r.ruta,
         cliente: r.cliente,
         servicio: r.servicio,
         conductor_name: r.conductor_name,
         conductor: r.conductor,
+        aux1_name: r.aux1_name,
+        aux2_name: r.aux2_name,
+        auxiliar: r.auxiliar,
+        auxiliar_name: r.auxiliar_name,
         camion: r.camion,
         patente: r.patente,
         missingCond: !hasCond,
+        missingAux: !hasAux,
         missingCam: !hasCam
       });
     }
   });
   return {
     total: rows.length,
-    cubiertas: cubiertas.length,
+    cubiertas: cubiertasCount,
     noCubiertas: noCubiertas.length,
-    pctCubiertas: (cubiertas.length / rows.length) * 100,
+    pctCubiertas: (cubiertasCount / rows.length) * 100,
     rutasNoCubiertas: noCubiertas,
     hasData: true
   };
@@ -385,7 +407,10 @@ export const syncDispMetricsToEstatusDiario = async (cleanFecha, sanitizedRows) 
     const recFecha = normalizeDate(currentRecord.fechaCorte || currentRecord.processedData?.fechaCorteDmy || '');
     if (recFecha && recFecha !== cleanFecha) return;
 
-    const newDispMetrics = computeDispMetricsSummary(sanitizedRows);
+    const dismissedRoutes = Array.isArray(currentRecord.dismissedUncoveredRoutes)
+      ? currentRecord.dismissedUncoveredRoutes
+      : [];
+    const newDispMetrics = computeDispMetricsSummary(sanitizedRows, dismissedRoutes);
     const nowIso = new Date().toISOString();
     const updatedRecord = {
       ...currentRecord,
