@@ -11,6 +11,7 @@ import {
 import { toast } from 'sonner';
 import { Button } from './ui/Button';
 import { usePlanningStore, normalizeDate, computeDispMetricsSummary, getUncoveredRouteKey } from '../store/planningStore';
+import { useStaffStore } from '../store/staffStore';
 import { useTiendasCriticasStore, normalizeDestino } from '../store/tiendasCriticasStore';
 import { useAuthStore } from '../store/authStore';
 import { supabase } from '../lib/supabase';
@@ -559,6 +560,8 @@ export default function EstatusDiario() {
 
   // Integración con Disponibilización y Tiendas Críticas
   const { transmittedAssignments, savedRuteoByDate, initPlanningFromDb } = usePlanningStore();
+  const staffList = useStaffStore((state) => state.staffList);
+  const fetchStaff = useStaffStore((state) => state.fetchStaff);
   const { findTiendaCritica } = useTiendasCriticasStore();
   const [dispRowsFromDb, setDispRowsFromDb] = useState(null);
   const [isLoadingDisp, setIsLoadingDisp] = useState(false);
@@ -567,6 +570,9 @@ export default function EstatusDiario() {
 
   useEffect(() => {
     initPlanningFromDb?.();
+    if (!staffList || staffList.length === 0) {
+      fetchStaff?.();
+    }
   }, [initPlanningFromDb]);
 
   // Cargar y sincronizar continuamente Disponibilización (Realtime + Evento local + Polling cada 5s)
@@ -712,8 +718,8 @@ export default function EstatusDiario() {
 
   // Métricas de Rutas Cubiertas vs No Cubiertas calculadas localmente
   const dispMetrics = useMemo(() => {
-    return computeDispMetricsSummary(activeDispRows, dismissedUncoveredRoutes);
-  }, [activeDispRows, dismissedUncoveredRoutes]);
+    return computeDispMetricsSummary(activeDispRows, dismissedUncoveredRoutes, staffList);
+  }, [activeDispRows, dismissedUncoveredRoutes, staffList]);
 
   // Métricas efectivas: si el equipo actual ya calculó métricas las usa; si no, utiliza las cacheadas desde Supabase
   const effectiveDisp = useMemo(() => {
@@ -749,7 +755,7 @@ export default function EstatusDiario() {
     setDismissedUncoveredRoutes(nextDismissed);
 
     const baseMetrics = dispMetrics.hasData
-      ? computeDispMetricsSummary(activeDispRows, nextDismissed)
+      ? computeDispMetricsSummary(activeDispRows, nextDismissed, staffList)
       : (() => {
           const dismissedSet = new Set(nextDismissed.map(k => String(k || '').trim()).filter(Boolean));
           const remaining = (effectiveDisp.rutasNoCubiertas || []).filter((r, i) => {
@@ -1295,12 +1301,12 @@ export default function EstatusDiario() {
 
       // Calcular métricas de disponibilización actuales para persistirlas junto con el reporte
       let metricsToSave = dispMetrics.hasData
-        ? (isSameFecha ? dispMetrics : computeDispMetricsSummary(activeDispRows, []))
+        ? (isSameFecha ? dispMetrics : computeDispMetricsSummary(activeDispRows, [], staffList))
         : null;
 
       // Si no estaban calculadas aún, computarlas desde ruteoRowsForDate
       if (!metricsToSave && Array.isArray(ruteoRowsForDate) && ruteoRowsForDate.length > 0) {
-        metricsToSave = computeDispMetricsSummary(ruteoRowsForDate, activeDismissed);
+        metricsToSave = computeDispMetricsSummary(ruteoRowsForDate, activeDismissed, staffList);
       }
 
       if (metricsToSave) {

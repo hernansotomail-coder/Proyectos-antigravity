@@ -12,7 +12,7 @@ import {
   resolveOperationByTransportistaAndOwner, 
   PETROLERAS_TRANSPORTISTAS 
 } from '../data/operacionesMaster';
-import { useStaffStore } from './staffStore';
+import { useStaffStore, isStaffExternal } from './staffStore';
 
 // Cache invalidation version for cross-computer synchronization
 const CURRENT_STORAGE_VERSION = 'v2026_11_18_prod_sync_v13';
@@ -332,7 +332,31 @@ export const getUncoveredRouteKey = (r, fallbackIdx = 0) => {
   return id || `idx-${fallbackIdx}`;
 };
 
-export const computeDispMetricsSummary = (rows = [], dismissedRoutes = []) => {
+const isRouteStartingWith6 = (r) => String(r?.ruta || '').trim().startsWith('6');
+
+const isRouteExternalDotacion = (r, staffList = []) => {
+  if (!r) return false;
+  if ((r.tipo_dotacion || '').toLowerCase() === 'externo') return true;
+  if (r.empresa_externa && String(r.empresa_externa).trim() !== '') return true;
+  const condRut = String(r.conductor_rut || '').trim().toUpperCase();
+  if (condRut.startsWith('EXT-') || condRut.startsWith('EXT')) return true;
+  const condName = String(r.conductor_name || r.conductor || '').trim().toUpperCase();
+  if (condName.includes('(EXT-') || condName.includes('EXTERNO') || condName.includes('(EXT)')) return true;
+
+  if (Array.isArray(staffList) && staffList.length > 0) {
+    const cleanRut = (val) => String(val || '').replace(/[^0-9kK]/g, '').toUpperCase();
+    const targetRut = cleanRut(r.conductor_rut);
+    const matched = staffList.find((s) => {
+      if (targetRut && cleanRut(s.rut) === targetRut) return true;
+      if (condName && String(s.name || '').trim().toUpperCase() === condName) return true;
+      return false;
+    });
+    if (matched && isStaffExternal(matched)) return true;
+  }
+  return false;
+};
+
+export const computeDispMetricsSummary = (rows = [], dismissedRoutes = [], staffListParam = null) => {
   if (!Array.isArray(rows) || rows.length === 0) {
     return {
       total: 0,
@@ -343,6 +367,9 @@ export const computeDispMetricsSummary = (rows = [], dismissedRoutes = []) => {
       hasData: false
     };
   }
+  const staffList = Array.isArray(staffListParam)
+    ? staffListParam
+    : (useStaffStore.getState().staffList || []);
   const dismissedSet = new Set(
     (Array.isArray(dismissedRoutes) ? dismissedRoutes : []).map(k => String(k || '').trim()).filter(Boolean)
   );
@@ -358,8 +385,9 @@ export const computeDispMetricsSummary = (rows = [], dismissedRoutes = []) => {
     const hasAux = isAssigned(r.aux1_name || r.auxiliar || r.auxiliar_name || r.aux1) || isAssigned(r.aux2_name || r.aux2);
     const hasCam = isAssigned(r.camion || r.patente);
     const routeKey = getUncoveredRouteKey(r, idx);
+    const isCoveredException = isRouteStartingWith6(r) || isRouteExternalDotacion(r, staffList);
 
-    if ((hasCond && hasAux && hasCam) || dismissedSet.has(routeKey)) {
+    if ((hasCond && hasAux && hasCam) || isCoveredException || dismissedSet.has(routeKey)) {
       cubiertasCount++;
     } else {
       noCubiertas.push({
