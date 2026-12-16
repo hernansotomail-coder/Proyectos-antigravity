@@ -81,12 +81,12 @@ export const ESTADOS_AVANCE_GLOBAL = new Set([
 // Grupos de estados para la barra combinada (ordenados de izquierda a derecha para leerse de derecha a izquierda:
 // Pendiente -> Cargando -> En ruta -> Entregado -> Por retirar -> Redespacho)
 export const ESTADOS_BARRA_COMBINADA = [
-  { key: 'redespacho', label: 'Redespacho', states: ['REDESPACHO'], barClass: 'bg-rose-600', textClass: 'text-white' },
-  { key: 'por_retirar', label: 'Por retirar', states: ['2DA VUELTA'], barClass: 'bg-violet-500', textClass: 'text-white' },
-  { key: 'entregado', label: 'Entregado', states: ['ENTREGADO', 'EN EL PUNTO', 'PARCIAL'], barClass: 'bg-emerald-500', textClass: 'text-white' },
-  { key: 'en_ruta', label: 'En ruta', states: ['EN RUTA'], barClass: 'bg-sky-500', textClass: 'text-white' },
-  { key: 'cargando', label: 'Cargando', states: ['LRI', 'CDC', 'POR SALIR'], barClass: 'bg-amber-400', textClass: 'text-amber-950' },
-  { key: 'pendiente', label: 'Pendiente', states: ['PENDIENTE'], barClass: 'bg-slate-300', textClass: 'text-slate-700' }
+  { key: 'redespacho', label: 'Redespacho', states: ['REDESPACHO'], barClass: 'bg-rose-200', textClass: 'text-rose-900' },
+  { key: 'por_retirar', label: 'Por retirar (2DA VUELTA)', states: ['2DA VUELTA'], barClass: 'bg-purple-200', textClass: 'text-purple-900' },
+  { key: 'entregado', label: 'Entregado', states: ['ENTREGADO', 'EN EL PUNTO', 'PARCIAL'], barClass: 'bg-emerald-200', textClass: 'text-emerald-900' },
+  { key: 'en_ruta', label: 'En ruta', states: ['EN RUTA'], barClass: 'bg-sky-200', textClass: 'text-sky-900' },
+  { key: 'cargando', label: 'Cargando', states: ['LRI', 'CDC', 'POR SALIR'], barClass: 'bg-amber-200', textClass: 'text-amber-900' },
+  { key: 'pendiente', label: 'Pendiente', states: ['PENDIENTE'], barClass: 'bg-slate-200', textClass: 'text-slate-700' }
 ];
 
 // Clasificación de Clientes Petroleras
@@ -2345,20 +2345,20 @@ export default function EstatusDiario() {
                                           <div
                                             key={seg.key}
                                             style={{ width: `${seg.pct}%` }}
-                                            className={`${seg.barClass} ${seg.textClass} h-full flex items-center justify-center text-[10px] font-extrabold tabular-nums transition-all duration-300 border-r border-white/30 last:border-r-0 hover:brightness-105`}
+                                            className={`${seg.barClass} ${seg.textClass} h-full flex items-center justify-center text-[10px] font-extrabold tabular-nums transition-all duration-300 border-r border-white/60 last:border-r-0 hover:brightness-95`}
                                             title={`${seg.label}: ${seg.count} (${seg.pct.toFixed(1)}%)`}
                                           >
-                                            {seg.pct >= 7 ? `${seg.pct.toFixed(0)}%` : ''}
+                                            {seg.pct >= 5 ? `${seg.pct.toFixed(0)}%` : ''}
                                           </div>
                                         );
                                       })}
                                       {otrosPct > 0 && (
                                         <div
                                           style={{ width: `${otrosPct}%` }}
-                                          className="bg-slate-600 text-white h-full flex items-center justify-center text-[10px] font-extrabold tabular-nums hover:brightness-105"
+                                          className="bg-stone-300 text-stone-800 h-full flex items-center justify-center text-[10px] font-extrabold tabular-nums hover:brightness-95"
                                           title={`Otros estados: ${otrosCount} (${otrosPct.toFixed(1)}%)`}
                                         >
-                                          {otrosPct >= 7 ? `${otrosPct.toFixed(0)}%` : ''}
+                                          {otrosPct >= 5 ? `${otrosPct.toFixed(0)}%` : ''}
                                         </div>
                                       )}
                                     </div>
