@@ -16,7 +16,7 @@ import { useTiendasCriticasStore, normalizeDestino } from '../store/tiendasCriti
 import { useAuthStore } from '../store/authStore';
 import { supabase } from '../lib/supabase';
 import DriveTimeMachineButton from './DriveTimeMachineButton';
-import { uploadSingleDayToDrive } from '../lib/googleDriveArchive';
+import { mergeAndUploadDayToDrive } from '../lib/googleDriveArchive';
 
 // Hojas oficiales a procesar
 export const HOJAS_OBJETIVO = [
@@ -53,6 +53,23 @@ export function normalizarCuenta(rawCuenta, fallbackSheet = 'MULTIRUTEO') {
   return CUENTAS_CANONICAS[lower] || clean;
 }
 
+export function inferirCuentaDesdeDestino(destino) {
+  if (!destino || typeof destino !== 'string') return null;
+  const d = destino.toUpperCase();
+  if (/\bOXXO\b/.test(d)) return 'Oxxo';
+  if (/\bSUBWAY\b/.test(d)) return 'Subway';
+  if (/CANTABRIA/.test(d)) return 'Cantabria';
+  if (/NEW\s*REST|NEWREST/.test(d)) return 'Newrest';
+  if (/JUAN\s*VALDEZ/.test(d)) return 'Juan Valdez';
+  if (/KEY\s*FOODS?/.test(d)) return 'Keyfoods';
+  if (/EL\s*GOLFO/.test(d)) return 'El Golfo';
+  if (/CARL'?S\s*JR|\bCARLS\b/.test(d)) return 'Carls jr';
+  if (/STREAT\s*BURG(U?ER)?/.test(d)) return 'Streat Burguer';
+  if (/SBARRO/.test(d)) return 'Sbarro';
+  if (clasificarClientePetrolera(destino) !== 'OTROS') return 'Petrolera';
+  return null;
+}
+
 // Matriz de estados prioritarios / base
 export const COLUMNAS_ESTADO_BASE = ['2DA VUELTA', 'CDC', 'EN RUTA', 'EN EL PUNTO', 'ENTREGADO'];
 
@@ -60,6 +77,17 @@ export const COLUMNAS_ESTADO_BASE = ['2DA VUELTA', 'CDC', 'EN RUTA', 'EN EL PUNT
 export const ESTADOS_AVANCE_GLOBAL = new Set([
   'ENTREGADO', 'EN EL PUNTO', 'RECHAZADO', 'L. CERRADO', 'PARCIAL', 'NO SALIO', 'RETORNANDO'
 ]);
+
+// Grupos de estados para la barra combinada (ordenados de izquierda a derecha para leerse de derecha a izquierda:
+// Pendiente -> Cargando -> En ruta -> Entregado -> Por retirar -> Redespacho)
+export const ESTADOS_BARRA_COMBINADA = [
+  { key: 'redespacho', label: 'Redespacho', states: ['REDESPACHO'], barClass: 'bg-rose-600', textClass: 'text-white' },
+  { key: 'por_retirar', label: 'Por retirar', states: ['2DA VUELTA'], barClass: 'bg-violet-500', textClass: 'text-white' },
+  { key: 'entregado', label: 'Entregado', states: ['ENTREGADO', 'EN EL PUNTO', 'PARCIAL'], barClass: 'bg-emerald-500', textClass: 'text-white' },
+  { key: 'en_ruta', label: 'En ruta', states: ['EN RUTA'], barClass: 'bg-sky-500', textClass: 'text-white' },
+  { key: 'cargando', label: 'Cargando', states: ['LRI', 'CDC', 'POR SALIR'], barClass: 'bg-amber-400', textClass: 'text-amber-950' },
+  { key: 'pendiente', label: 'Pendiente', states: ['PENDIENTE'], barClass: 'bg-slate-300', textClass: 'text-slate-700' }
+];
 
 // Clasificación de Clientes Petroleras
 export function clasificarClientePetrolera(destino) {
@@ -279,6 +307,7 @@ export default function EstatusDiario() {
 
   // Referencias DOM para capturar las tablas y el reporte completo como imagen
   const tableRefRep4 = useRef(null);
+  const tableRefRep4Estados = useRef(null);
   const tableRefRep2 = useRef(null);
   const tableRefRep3 = useRef(null);
   const tableRefRep1 = useRef(null);
@@ -1025,8 +1054,14 @@ export default function EstatusDiario() {
           const destino = destinoIdx !== -1 ? String(row[destinoIdx] || '').trim() : '';
           const codRechazo = codRechazoIdx !== -1 ? String(row[codRechazoIdx] || '').trim() : '';
 
+          // Si la fila proviene de MULTIRUTEO y aún figura como MULTIRUTEO, resolver nombre real del cliente desde Destino
+          let cuentaResuelta = cuentaFinal;
+          if (esMultiruteo && cuentaResuelta.toUpperCase() === 'MULTIRUTEO') {
+            cuentaResuelta = inferirCuentaDesdeDestino(destino) || cuentaResuelta;
+          }
+
           // Clasificaciones especiales para Petrolera (aplica también si viene dentro de MULTIRUTEO)
-          const cuentaLower = cuentaFinal.toLowerCase();
+          const cuentaLower = cuentaResuelta.toLowerCase();
           const esPetrolera =
             cuentaLower === 'petrolera' ||
             cuentaLower === 'petroleras' ||
@@ -1039,7 +1074,7 @@ export default function EstatusDiario() {
           }
 
           allRows.push({
-            Cuenta: cuentaFinal,
+            Cuenta: cuentaResuelta,
             Ruta: rutaFinal,
             FechaIso: rowIso,
             Estado: estado,
@@ -1413,8 +1448,8 @@ export default function EstatusDiario() {
         toast.success(`Reporte generado localmente con ${allRows.length} registros para el día ${isoToDmy(isoTarget)}.`);
       }
 
-      // Respaldar automáticamente el Estatus Diario en Google Drive para consultas históricas futuras
-      uploadSingleDayToDrive(isoToDmy(isoTarget), {
+      // Respaldar automáticamente el Estatus Diario en Google Drive sin sobrescribir Disponibilización
+      mergeAndUploadDayToDrive(isoToDmy(isoTarget), {
         estatusDiario: payload
       }).catch(() => {});
 
@@ -2068,118 +2103,272 @@ export default function EstatusDiario() {
               {/* CONTENIDO DE LAS TABLAS */}
               <div className="space-y-6 w-full">
                 
-                {/* TABLA 1 (SUPERIOR): RESUMEN DE AVANCE POR CUENTA DE DESTINO */}
+                {/* TABLA 1 (SUPERIOR): RESUMEN DE AVANCE POR CUENTA DE DESTINO + DISTRIBUCIÓN DE ESTADOS */}
                 {(activeTab === 'all' || activeTab === 'rep4') && (
-                  <div 
-                    ref={tableRefRep4} 
-                    className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden w-full"
-                  >
-                    <div className="p-4 bg-amber-50/70 border-b border-amber-100 flex items-center justify-between">
-                      <div>
-                        <h3 className="text-sm font-black text-amber-950 tracking-tight flex items-center gap-2">
-                          <span className="w-6 h-6 rounded-md bg-amber-700 text-white flex items-center justify-center text-xs font-black">1</span>
-                          Resumen de Avance por Cuenta de Destino
-                        </h3>
-                        <p className="text-[11px] text-amber-800 mt-0.5 font-medium">
-                          Evaluado sobre estados exitosos: ENTREGADO, EN EL PUNTO, RECHAZADO, L. CERRADO, PARCIAL, NO SALIO, RETORNANDO
-                        </p>
+                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 w-full items-stretch">
+                    {/* MATRIZ 1A (IZQUIERDA): RESUMEN DE AVANCE POR CUENTA DE DESTINO */}
+                    <div 
+                      ref={tableRefRep4} 
+                      className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden w-full flex flex-col"
+                    >
+                      <div className="px-5 py-4 bg-gradient-to-r from-slate-50 via-white to-amber-50/40 border-b border-slate-200/80 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center text-xs font-black shrink-0 shadow-xs">
+                              1
+                            </span>
+                            <h3 className="text-sm font-extrabold text-slate-900 tracking-tight truncate">
+                              Resumen de Avance por Cuenta de Destino
+                            </h3>
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-1 font-medium leading-snug">
+                            Exitosos: ENTREGADO, EN EL PUNTO, RECHAZADO, L. CERRADO, PARCIAL, NO SALIO, RETORNANDO
+                          </p>
+                        </div>
+
+                        {/* Botones de Copiar / Descargar Imagen */}
+                        <div className="flex items-center gap-1.5 no-export shrink-0">
+                          <button
+                            onClick={() => handleCopyElementAsImage(tableRefRep4, `1_Resumen_Avance_${processedData.fechaCorteDmy}`, 'rep4')}
+                            disabled={capturingSection === 'rep4'}
+                            className={`text-xs px-3 py-1.5 rounded-xl border flex items-center gap-1.5 font-semibold transition-all shadow-2xs ${
+                              copiedSection === 'rep4'
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                            }`}
+                            title="Copiar tabla como imagen con diseño para pegar en WhatsApp, Teams o correo"
+                          >
+                            {capturingSection === 'rep4' ? (
+                              <>
+                                <RefreshCw size={13} className="animate-spin text-slate-600" />
+                                <span>Generando...</span>
+                              </>
+                            ) : copiedSection === 'rep4' ? (
+                              <>
+                                <Check size={13} className="text-white" />
+                                <span>¡Copiada!</span>
+                              </>
+                            ) : (
+                              <>
+                                <Camera size={13} className="text-slate-600" />
+                                <span>Copiar</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            onClick={() => handleDownloadElementAsImage(tableRefRep4, `1_Resumen_Avance_${processedData.fechaCorteDmy}`, 'rep4_dl')}
+                            className="p-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 transition-all shadow-2xs"
+                            title="Descargar imagen PNG de esta tabla"
+                          >
+                            <Download size={13} />
+                          </button>
+                        </div>
                       </div>
 
-                      {/* Botones de Copiar / Descargar Imagen */}
-                      <div className="flex items-center gap-1.5 no-export">
-                        <button
-                          onClick={() => handleCopyElementAsImage(tableRefRep4, `1_Resumen_Avance_${processedData.fechaCorteDmy}`, 'rep4')}
-                          disabled={capturingSection === 'rep4'}
-                          className={`text-xs px-3 py-1.5 rounded-xl border flex items-center gap-1.5 font-bold transition-all shadow-2xs ${
-                            copiedSection === 'rep4'
-                              ? 'bg-emerald-600 text-white border-emerald-600'
-                              : 'bg-white hover:bg-amber-100/70 text-amber-900 border-amber-200'
-                          }`}
-                          title="Copiar tabla como imagen con diseño para pegar en WhatsApp, Teams o correo"
-                        >
-                          {capturingSection === 'rep4' ? (
-                            <>
-                              <RefreshCw size={13} className="animate-spin text-amber-700" />
-                              <span>Generando imagen...</span>
-                            </>
-                          ) : copiedSection === 'rep4' ? (
-                            <>
-                              <Check size={13} className="text-white" />
-                              <span>¡Imagen copiada!</span>
-                            </>
-                          ) : (
-                            <>
-                              <Camera size={13} className="text-amber-700" />
-                              <span>Copiar imagen</span>
-                            </>
-                          )}
-                        </button>
-                        <button
-                          onClick={() => handleDownloadElementAsImage(tableRefRep4, `1_Resumen_Avance_${processedData.fechaCorteDmy}`, 'rep4_dl')}
-                          className="p-1.5 rounded-xl border border-amber-200 bg-white hover:bg-amber-100/70 text-amber-800 transition-all shadow-2xs"
-                          title="Descargar imagen PNG de esta tabla"
-                        >
-                          <Download size={13} />
-                        </button>
+                      <div className="overflow-x-auto w-full flex-1">
+                        <table className="w-full text-xs text-left border-collapse">
+                          <thead>
+                            <tr className="bg-slate-900 text-slate-100 font-bold text-[11px] uppercase tracking-wider">
+                              <th className="py-3 px-4 border-r border-slate-800">Cuenta de Destino</th>
+                              <th className="py-3 px-3 text-center border-r border-slate-800">Exitosos</th>
+                              <th className="py-3 px-3 text-center border-r border-slate-800">Total</th>
+                              <th className="py-3 px-4 text-left min-w-[210px]">Progreso Visual</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {processedData.rep4.map((row, idx) => {
+                              const isTotal = row['Cuenta de Destino'] === 'Total general';
+                              const pctNum = row._avanceNum || 0;
+                              return (
+                                <tr
+                                  key={idx}
+                                  className={isTotal 
+                                    ? 'bg-slate-100/90 font-bold text-slate-900 border-t-2 border-slate-300' 
+                                    : idx % 2 === 1 ? 'bg-slate-50/50 hover:bg-slate-100/60 transition-colors' : 'bg-white hover:bg-slate-100/60 transition-colors'
+                                  }
+                                >
+                                  <td className="py-2.5 px-4 font-semibold text-slate-800 border-r border-slate-100 whitespace-nowrap">
+                                    {row['Cuenta de Destino']}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-center font-semibold text-slate-700 border-r border-slate-100 tabular-nums">
+                                    {row['Registros Exitosos']}
+                                  </td>
+                                  <td className="py-2.5 px-3 text-center font-semibold text-slate-700 border-r border-slate-100 tabular-nums">
+                                    {row['Total General']}
+                                  </td>
+                                  <td className="py-2.5 px-4">
+                                    <div className="flex items-center gap-3">
+                                      <div className="flex-1 bg-slate-100 rounded-full h-2.5 overflow-hidden ring-1 ring-slate-200/70">
+                                        <div
+                                          className={`h-2.5 rounded-full transition-all duration-500 bg-gradient-to-r ${
+                                            pctNum >= 80 ? 'from-emerald-500 to-teal-500' :
+                                            pctNum >= 50 ? 'from-amber-400 to-orange-500' : 'from-sky-500 to-blue-600'
+                                          }`}
+                                          style={{ width: `${Math.min(pctNum, 100)}%` }}
+                                        />
+                                      </div>
+                                      <span
+                                        className={`text-xs font-extrabold px-2.5 py-0.5 rounded-lg min-w-[62px] text-center tabular-nums border shadow-2xs ${
+                                          pctNum >= 80
+                                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                            : pctNum >= 50
+                                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                            : 'bg-sky-50 text-sky-800 border-sky-200'
+                                        }`}
+                                      >
+                                        {row['Avance'] || `${pctNum.toFixed(2)}%`}
+                                      </span>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
                       </div>
                     </div>
 
-                    <div className="overflow-x-auto w-full">
-                      <table className="w-full text-xs text-left border-collapse">
-                        <thead>
-                          <tr className="bg-amber-800 text-white font-bold text-[11px] uppercase">
-                            <th className="py-2.5 px-4 border-r border-amber-700">Cuenta de Destino</th>
-                            <th className="py-2.5 px-4 text-center border-r border-amber-700">Registros Exitosos</th>
-                            <th className="py-2.5 px-4 text-center border-r border-amber-700">Total General</th>
-                            <th className="py-2.5 px-4 text-right bg-amber-900">Avance (%)</th>
-                            <th className="py-2.5 px-4 text-left bg-amber-950 w-52">Progreso Visual</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {processedData.rep4.map((row, idx) => {
-                            const isTotal = row['Cuenta de Destino'] === 'Total general';
-                            const pctNum = row._avanceNum || 0;
-                            return (
-                              <tr
-                                key={idx}
-                                className={isTotal 
-                                  ? 'bg-slate-100 font-bold text-slate-900 border-t-2 border-slate-300' 
-                                  : idx % 2 === 1 ? 'bg-slate-50/60 hover:bg-amber-50/30' : 'bg-white hover:bg-amber-50/30'
-                                }
+                    {/* MATRIZ 1B (DERECHA): DISTRIBUCIÓN PORCENTUAL DE ESTADOS POR CUENTA (BARRA COMBINADA) */}
+                    <div
+                      ref={tableRefRep4Estados}
+                      className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden w-full flex flex-col"
+                    >
+                      <div className="px-5 py-4 bg-gradient-to-r from-slate-50 via-white to-sky-50/40 border-b border-slate-200/80 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2.5">
+                            <span className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center text-xs font-black shrink-0 shadow-xs">
+                              <BarChart3 size={14} />
+                            </span>
+                            <h3 className="text-sm font-extrabold text-slate-900 tracking-tight truncate">
+                              Distribución de Estados por Cuenta (%)
+                            </h3>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-1.5">
+                            {ESTADOS_BARRA_COMBINADA.map(g => (
+                              <span
+                                key={g.key}
+                                className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-slate-600 bg-white px-2 py-0.5 rounded-md border border-slate-200/80 shadow-2xs"
                               >
-                                <td className="py-2.5 px-4 font-semibold text-slate-800 border-r border-slate-100">
-                                  {row['Cuenta de Destino']}
-                                </td>
-                                <td className="py-2.5 px-4 text-center font-bold text-slate-700 border-r border-slate-100">
-                                  {row['Registros Exitosos']}
-                                </td>
-                                <td className="py-2.5 px-4 text-center font-bold text-slate-700 border-r border-slate-100">
-                                  {row['Total General']}
-                                </td>
-                                <td className="py-2.5 px-4 text-right font-black text-amber-900 bg-amber-50/30 border-r border-slate-100">
-                                  {row['Avance']}
-                                </td>
-                                <td className="py-2.5 px-4">
-                                  <div className="flex items-center gap-2">
-                                    <div className="flex-1 bg-slate-200 rounded-full h-2 overflow-hidden">
-                                      <div
-                                        className={`h-2 rounded-full transition-all duration-500 ${
-                                          pctNum >= 80 ? 'bg-emerald-500' :
-                                          pctNum >= 50 ? 'bg-amber-500' : 'bg-blue-500'
-                                        }`}
-                                        style={{ width: `${Math.min(pctNum, 100)}%` }}
-                                      />
+                                <span className={`w-2 h-2 rounded-full ${g.barClass}`} />
+                                {g.label}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+
+                        {/* Botones de Copiar / Descargar Imagen */}
+                        <div className="flex items-center gap-1.5 no-export shrink-0">
+                          <button
+                            onClick={() => handleCopyElementAsImage(tableRefRep4Estados, `1B_Distribucion_Estados_${processedData.fechaCorteDmy}`, 'rep4_estados')}
+                            disabled={capturingSection === 'rep4_estados'}
+                            className={`text-xs px-3 py-1.5 rounded-xl border flex items-center gap-1.5 font-semibold transition-all shadow-2xs ${
+                              copiedSection === 'rep4_estados'
+                                ? 'bg-emerald-600 text-white border-emerald-600'
+                                : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                            }`}
+                            title="Copiar gráfico como imagen para pegar en WhatsApp, Teams o correo"
+                          >
+                            {capturingSection === 'rep4_estados' ? (
+                              <>
+                                <RefreshCw size={13} className="animate-spin text-slate-600" />
+                                <span>Generando...</span>
+                              </>
+                            ) : copiedSection === 'rep4_estados' ? (
+                              <>
+                                <Check size={13} className="text-white" />
+                                <span>¡Copiada!</span>
+                              </>
+                            ) : (
+                              <>
+                                <Camera size={13} className="text-slate-600" />
+                                <span>Copiar</span>
+                              </>
+                            )}
+                          </button>
+                          <button
+                            onClick={() => handleDownloadElementAsImage(tableRefRep4Estados, `1B_Distribucion_Estados_${processedData.fechaCorteDmy}`, 'rep4_estados_dl')}
+                            className="p-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 transition-all shadow-2xs"
+                            title="Descargar imagen PNG de este gráfico"
+                          >
+                            <Download size={13} />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="overflow-x-auto w-full flex-1">
+                        <table className="w-full text-xs text-left border-collapse">
+                          <thead>
+                            <tr className="bg-slate-900 text-slate-100 font-bold text-[11px] uppercase tracking-wider">
+                              <th className="py-3 px-4 border-r border-slate-800 w-36">Cuenta</th>
+                              <th className="py-3 px-4">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span>Composición por Estado (%)</span>
+                                  <span className="text-[10px] font-medium text-slate-400 normal-case tracking-normal">
+                                    ← Redespacho · · · Pendiente →
+                                  </span>
+                                </div>
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {(processedData.rep1?.matrix || []).map((row, idx) => {
+                              const cuenta = row.Cuenta;
+                              const isTotal = cuenta === 'Total general';
+                              const total = Number(row['Total general']) || 0;
+
+                              const segments = ESTADOS_BARRA_COMBINADA.map(g => {
+                                const count = g.states.reduce((acc, st) => acc + (Number(row[st]) || 0), 0);
+                                const pct = total > 0 ? (count / total) * 100 : 0;
+                                return { ...g, count, pct };
+                              });
+
+                              const knownSum = segments.reduce((acc, s) => acc + s.count, 0);
+                              const otrosCount = Math.max(0, total - knownSum);
+                              const otrosPct = total > 0 ? (otrosCount / total) * 100 : 0;
+
+                              return (
+                                <tr
+                                  key={idx}
+                                  className={isTotal
+                                    ? 'bg-slate-100/90 font-bold text-slate-900 border-t-2 border-slate-300'
+                                    : idx % 2 === 1 ? 'bg-slate-50/50 hover:bg-slate-100/60 transition-colors' : 'bg-white hover:bg-slate-100/60 transition-colors'
+                                  }
+                                >
+                                  <td className="py-2.5 px-4 font-semibold text-slate-800 border-r border-slate-100 whitespace-nowrap">
+                                    {cuenta}
+                                  </td>
+                                  <td className="py-2 px-4">
+                                    <div className="w-full h-7 bg-slate-100 rounded-lg overflow-hidden flex ring-1 ring-slate-200/80 shadow-2xs">
+                                      {segments.map(seg => {
+                                        if (seg.pct <= 0) return null;
+                                        return (
+                                          <div
+                                            key={seg.key}
+                                            style={{ width: `${seg.pct}%` }}
+                                            className={`${seg.barClass} ${seg.textClass} h-full flex items-center justify-center text-[10px] font-extrabold tabular-nums transition-all duration-300 border-r border-white/30 last:border-r-0 hover:brightness-105`}
+                                            title={`${seg.label}: ${seg.count} (${seg.pct.toFixed(1)}%)`}
+                                          >
+                                            {seg.pct >= 7 ? `${seg.pct.toFixed(0)}%` : ''}
+                                          </div>
+                                        );
+                                      })}
+                                      {otrosPct > 0 && (
+                                        <div
+                                          style={{ width: `${otrosPct}%` }}
+                                          className="bg-slate-600 text-white h-full flex items-center justify-center text-[10px] font-extrabold tabular-nums hover:brightness-105"
+                                          title={`Otros estados: ${otrosCount} (${otrosPct.toFixed(1)}%)`}
+                                        >
+                                          {otrosPct >= 7 ? `${otrosPct.toFixed(0)}%` : ''}
+                                        </div>
+                                      )}
                                     </div>
-                                    <span className="text-[10px] font-bold text-slate-500 w-8 text-right">
-                                      {pctNum.toFixed(0)}%
-                                    </span>
-                                  </div>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
                     </div>
                   </div>
                 )}
