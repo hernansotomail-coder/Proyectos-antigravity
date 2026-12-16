@@ -89,15 +89,36 @@ function getInclusiveDaysBetween(startIso, endIso) {
   return Math.floor((e - s) / (1000 * 60 * 60 * 24)) + 1;
 }
 
-function getDiffDaysFromToday(dateStr) {
+function getDiffDaysFromRef(dateStr, refIso) {
   if (!dateStr) return null;
   const clean = parseDocDate(dateStr) || String(dateStr).trim();
   const target = new Date(clean);
   if (isNaN(target.getTime())) return null;
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const ref = refIso ? new Date(`${refIso}T00:00:00`) : new Date();
+  if (isNaN(ref.getTime())) return null;
+  ref.setHours(0, 0, 0, 0);
   target.setHours(0, 0, 0, 0);
-  return Math.ceil((target - today) / (1000 * 60 * 60 * 24));
+  return Math.ceil((target - ref) / (1000 * 60 * 60 * 24));
+}
+
+function getCertExpirationAtRef(dateStr, refIso) {
+  const info = getCertExpirationInfo(dateStr);
+  if (!info?.expirationDate) return { diffDays: null };
+  const ref = refIso ? new Date(`${refIso}T00:00:00`) : new Date();
+  if (isNaN(ref.getTime())) return { diffDays: info.diffDays };
+  ref.setHours(0, 0, 0, 0);
+
+  // Si la emisión del certificado es posterior a la fecha de referencia, aún no existía en esa fecha
+  const cleanStr = String(dateStr).trim().split(' ')[0].split('T')[0];
+  const parsedCert = parseDocDate(cleanStr) || cleanStr;
+  const certDate = new Date(`${parsedCert}T00:00:00`);
+  if (!isNaN(certDate.getTime()) && certDate > ref) {
+    return { diffDays: null };
+  }
+
+  const targetExp = new Date(info.expirationDate);
+  targetExp.setHours(0, 0, 0, 0);
+  return { diffDays: Math.ceil((targetExp - ref) / (1000 * 60 * 60 * 24)) };
 }
 
 function dmyToIso(dmy) {
@@ -266,18 +287,31 @@ export default function Indicadores() {
   // 1. INDICADORES DE FLOTA Y CONTINUIDAD (SOLO CAMIONES EN RM)
   // ============================================================================
   const fleetMetrics = useMemo(() => {
+    const refIso = endDate || getIsoDaysAgo(0);
     const activeFleet = (fleetList || []).filter((f) => !isVehicleBaja(f) && isCamionRM(f));
     const ownFleet = activeFleet.filter((f) => !isVehicleExternal(f));
     const extFleet = activeFleet.filter((f) => isVehicleExternal(f));
 
-    const inTaller = ownFleet.filter((f) => isVehicleEnTaller(f));
+    const inTaller = ownFleet.filter((f) => {
+      if (!isVehicleEnTaller(f)) return false;
+      const entryIso = f.fecha_ingreso_taller ? (dmyToIso(f.fecha_ingreso_taller) || parseDocDate(f.fecha_ingreso_taller)) : null;
+      if (entryIso && entryIso > refIso) return false;
+      return true;
+    });
+
     const tallerDetails = inTaller
-      .map((f) => ({
-        code: getTruckCode(f),
-        plate: f.plate,
-        vehicleType: f.type || '-',
-        days: getVehicleTallerDays(f) ?? 0
-      }))
+      .map((f) => {
+        const entryIso = f.fecha_ingreso_taller ? (dmyToIso(f.fecha_ingreso_taller) || parseDocDate(f.fecha_ingreso_taller)) : null;
+        const daysAtRef = entryIso
+          ? Math.max(0, getInclusiveDaysBetween(entryIso, refIso) - 1)
+          : (getVehicleTallerDays(f) ?? 0);
+        return {
+          code: getTruckCode(f),
+          plate: f.plate,
+          vehicleType: f.type || '-',
+          days: daysAtRef
+        };
+      })
       .sort((a, b) => b.days - a.days);
 
     const avgTallerDays = tallerDetails.length > 0
@@ -292,7 +326,7 @@ export default function Indicadores() {
     ownFleet.forEach((v) => {
       const truckCode = getTruckCode(v);
       DOC_FIELDS.forEach((doc) => {
-        const diff = getDiffDaysFromToday(v[doc.key]);
+        const diff = getDiffDaysFromRef(v[doc.key], refIso);
         if (diff === null) return;
         if (diff < 0) {
           expiredDocs += 1;
@@ -315,7 +349,7 @@ export default function Indicadores() {
     let washMissing = 0;
 
     ownFleet.forEach((v) => {
-      const info = getCertExpirationInfo(v.ultima_certificacion || v.fecha_ultimo_lavado);
+      const info = getCertExpirationAtRef(v.ultima_certificacion || v.fecha_ultimo_lavado, refIso);
       if (info.diffDays === null) {
         washMissing += 1;
       } else if (info.diffDays < 0) {
@@ -350,7 +384,7 @@ export default function Indicadores() {
       washValid,
       washMissing
     };
-  }, [fleetList]);
+  }, [fleetList, startDate, endDate]);
 
   // ============================================================================
   // 2. INDICADORES DE DOTACIÓN, ASISTENCIA Y COBERTURA
@@ -578,8 +612,10 @@ export default function Indicadores() {
       return iso >= startDate && iso <= endDate;
     });
 
+    const todayIso = getIsoDaysAgo(0);
     const snapshotsToUse = filteredHist.length > 0
       ? filteredHist.map((h) => ({
+          iso: h?.fechaIso || null,
           rep1Rows: Array.isArray(h.rep1Matrix) ? h.rep1Matrix : [],
           flatRows: [],
           redespachosList: Array.isArray(h.redespachosList) ? h.redespachosList : [],
@@ -596,6 +632,7 @@ export default function Indicadores() {
           const rep1Candidate = pd?.rep1?.matrix || pd?.rep1;
           const isPivotObj = pd && !Array.isArray(pd) && Array.isArray(rep1Candidate);
           return [{
+            iso: snapIso || null,
             rep1Rows: isPivotObj ? rep1Candidate : [],
             flatRows: Array.isArray(pd) ? pd : [],
             redespachosList: pd && !Array.isArray(pd) && Array.isArray(pd.redespachosList) ? pd.redespachosList : [],
@@ -625,6 +662,7 @@ export default function Indicadores() {
     const codRechazoMap = {};
 
     snapshotsToUse.forEach((snap) => {
+      const isPastSnapshot = Boolean(snap.iso && snap.iso < todayIso);
       if (snap.redespachosList.length > 0) allRedespachos.push(...snap.redespachosList);
       if (snap.flatRows.length > 0) allFlatRows.push(...snap.flatRows);
       Object.entries(snap.codRechazoCounts || {}).forEach(([cod, cnt]) => {
@@ -656,7 +694,9 @@ export default function Indicadores() {
           const parcial = Number(r['PARCIAL'] || 0);
           const retornando = Number(r['RETORNANDO'] || 0);
           const onTimeRow = ent + enPunto;
-          const enProceso = enRuta + cdc;
+          const rawEnProceso = enRuta + cdc;
+          const enProceso = isPastSnapshot ? 0 : rawEnProceso;
+          const effectiveAccountTotal = isPastSnapshot ? Math.max(0, rowTotal - rawEnProceso) : rowTotal;
 
           total += rowTotal;
           statusCounts.ENTREGADO += ent;
@@ -675,7 +715,7 @@ export default function Indicadores() {
           if (!byAccount[cuenta]) {
             byAccount[cuenta] = { cuenta, total: 0, entregado: 0, incidencias: 0, segundaVuelta: 0, enProceso: 0 };
           }
-          byAccount[cuenta].total += rowTotal;
+          byAccount[cuenta].total += effectiveAccountTotal;
           byAccount[cuenta].entregado += onTimeRow;
           byAccount[cuenta].incidencias += neg;
           byAccount[cuenta].segundaVuelta += segVuelta + redesp;
@@ -693,6 +733,9 @@ export default function Indicadores() {
 
           if (!byAccount[cuenta]) {
             byAccount[cuenta] = { cuenta, total: 0, entregado: 0, incidencias: 0, segundaVuelta: 0, enProceso: 0 };
+          }
+          if (isPastSnapshot && (estado === 'EN RUTA' || estado === 'CDC')) {
+            return;
           }
           byAccount[cuenta].total += 1;
           if (estado === 'ENTREGADO' || estado === 'EN EL PUNTO') byAccount[cuenta].entregado += 1;
@@ -1537,11 +1580,15 @@ export default function Indicadores() {
             {/* Gráfico 1: Barras Combinadas (Apiladas al 100%) por Cliente - Tamaño Grande */}
             <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
               <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <h3 className="text-sm font-black text-slate-800">Rutas por Cliente (% Entregado + Redespacho + En Ruta/Inc.)</h3>
+                <h3 className="text-sm font-black text-slate-800">
+                  Rutas por Cliente (% Entregado + Redespacho{serviceMetrics.accountList.some((a) => Number(a.enProcesoPct || 0) > 0) ? ' + En Ruta/Inc.' : ' + Incidencias'})
+                </h3>
                 <div className="flex flex-wrap items-center gap-3 text-xs font-bold">
                   <span className="flex items-center gap-1.5 text-emerald-700"><span className="w-3 h-3 rounded-xs bg-emerald-500 inline-block" /> Entregado</span>
                   <span className="flex items-center gap-1.5 text-amber-700"><span className="w-3 h-3 rounded-xs bg-amber-500 inline-block" /> Redespacho</span>
-                  <span className="flex items-center gap-1.5 text-slate-600"><span className="w-3 h-3 rounded-xs bg-slate-300 inline-block" /> En Ruta / CDC</span>
+                  {serviceMetrics.accountList.some((a) => Number(a.enProcesoPct || 0) > 0) && (
+                    <span className="flex items-center gap-1.5 text-slate-600"><span className="w-3 h-3 rounded-xs bg-slate-300 inline-block" /> En Ruta / CDC</span>
+                  )}
                   <span className="flex items-center gap-1.5 text-rose-700"><span className="w-3 h-3 rounded-xs bg-rose-500 inline-block" /> Incidencias</span>
                 </div>
               </div>
