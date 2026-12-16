@@ -180,6 +180,66 @@ export const uploadSingleDayToDrive = async (fechaDmy, dayDataObj) => {
 };
 
 /**
+ * 5b. COMBINAR Y RESPALDAR UN DÍA INDIVIDUAL EN GOOGLE DRIVE SIN SOBRESCRIBIR OTRAS SECCIONES
+ * Preserva datos existentes del mismo día (ej. estatusDiario vs assignments).
+ */
+export const mergeAndUploadDayToDrive = async (fechaDmy, partialData = {}) => {
+  const cleanFecha = normalizeDate(fechaDmy) || fechaDmy;
+  if (!cleanFecha || cleanFecha.startsWith('__') || cleanFecha === 'Sin Fecha') return null;
+
+  let existingData = {};
+  try {
+    const existing = await fetchArchivedDayFromDrive(cleanFecha);
+    if (existing?.ok && existing?.data && typeof existing.data === 'object') {
+      existingData = existing.data;
+    }
+  } catch (e) {
+    // Si aún no existe el archivo en Drive, se creará con partialData
+  }
+
+  const merged = {
+    ...existingData,
+    ...partialData,
+    fecha: cleanFecha,
+    isoDate: existingData.isoDate || dmyToIso(cleanFecha)
+  };
+
+  return uploadSingleDayToDrive(cleanFecha, merged);
+};
+
+const _driveBackupTimers = new Map();
+const _driveBackupPayloads = new Map();
+
+/**
+ * Programa un respaldo diferido (debounce) hacia Google Drive por fecha,
+ * evitando múltiples peticiones seguidas durante ediciones rápidas en Disponibilización.
+ */
+export const scheduleDriveBackupForDate = (fechaDmy, partialData = {}, delayMs = 8000) => {
+  const cleanFecha = normalizeDate(fechaDmy) || fechaDmy;
+  if (!cleanFecha || cleanFecha.startsWith('__') || cleanFecha === 'Sin Fecha') return;
+
+  const prevPayload = _driveBackupPayloads.get(cleanFecha) || {};
+  _driveBackupPayloads.set(cleanFecha, { ...prevPayload, ...partialData });
+
+  if (_driveBackupTimers.has(cleanFecha)) {
+    clearTimeout(_driveBackupTimers.get(cleanFecha));
+  }
+
+  const timer = setTimeout(() => {
+    const payloadToUpload = _driveBackupPayloads.get(cleanFecha);
+    _driveBackupTimers.delete(cleanFecha);
+    _driveBackupPayloads.delete(cleanFecha);
+    if (payloadToUpload) {
+      mergeAndUploadDayToDrive(cleanFecha, payloadToUpload).catch((err) => {
+        console.warn(`[GoogleDrive] Respaldo automático diferido falló para ${cleanFecha}:`, err?.message || err);
+      });
+    }
+  }, delayMs);
+
+  _driveBackupTimers.set(cleanFecha, timer);
+};
+
+/**
  * 6. ESCANEAR SUPABASE PARA DETECTAR QUÉ FECHAS PUEDEN ARCHIVARSE Y LIBERAR ESPACIO
  * @param {number} retentionDays Días que se mantienen en Supabase para Planificación y Transporte (por defecto 30 días = 1 mes)
  * @param {number} attendanceRetentionDays Días que se mantienen en Supabase para Gestión de Dotación / Asistencia (por defecto 60 días = 2 meses)
