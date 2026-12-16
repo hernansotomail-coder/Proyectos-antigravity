@@ -16,7 +16,7 @@ import { useAttendanceStore } from '../store/attendanceStore';
 import { usePlanningStore, normalizeDate } from '../store/planningStore';
 import { useTiendasCriticasStore, normalizeDestino } from '../store/tiendasCriticasStore';
 import { parseDocDate, getCertExpirationInfo } from './FleetDashboard';
-import { clasificarClientePetrolera } from './EstatusDiario';
+import { clasificarClientePetrolera, normalizarCuenta, inferirCuentaDesdeDestino } from './EstatusDiario';
 import { getBriefingOperation } from './Briefing';
 import { Button } from './ui/Button';
 
@@ -822,6 +822,71 @@ export default function Indicadores() {
       pct: codRechazoSum > 0 ? ((c.count / codRechazoSum) * 100).toFixed(1) : '0.0'
     }));
 
+    // Contar rutas en 2da+ vuelta desde planificación (transmittedAssignments) en el rango y desglosar MULTIRUTEO si existe
+    let planned2daVuelta = 0;
+    const plannedClientCounts = {};
+    Object.entries(transmittedAssignments || {}).forEach(([dateKey, routes]) => {
+      if (!Array.isArray(routes)) return;
+      const iso = dmyToIso(dateKey);
+      if (!iso || iso < startDate || iso > endDate) return;
+      if (!includeSaturdays) {
+        const dObj = new Date(`${iso}T12:00:00`);
+        if (!isNaN(dObj.getTime()) && dObj.getDay() === 6) return;
+      }
+      routes.forEach((r) => {
+        if (!r.ruta && !r.route && !r.patente && !r.camion) return;
+        const rawVuelta = String(r.n_vuelta || r.vuelta || '1').trim();
+        const matchVuelta = rawVuelta.match(/\d+/);
+        const vueltaNum = matchVuelta ? parseInt(matchVuelta[0], 10) : 1;
+        if (vueltaNum >= 2) planned2daVuelta += 1;
+
+        const paradas = Array.isArray(r.paradas) ? r.paradas : [];
+        if (paradas.length > 0) {
+          paradas.forEach((p) => {
+            const rawOp = inferirCuentaDesdeDestino(p?.destino) || getBriefingOperation(p) || getBriefingOperation(r) || p?.cliente || r?.cliente;
+            if (!rawOp) return;
+            const normOp = normalizarCuenta(rawOp, rawOp);
+            const upper = String(normOp).toUpperCase();
+            if (['OTROS', 'MULTIRUTEO', 'REDESPACHO', 'CENTRALIZADO'].includes(upper)) return;
+            plannedClientCounts[normOp] = (plannedClientCounts[normOp] || 0) + 1;
+          });
+        } else {
+          const rawOp = getBriefingOperation(r) || r?.cliente;
+          if (!rawOp) return;
+          const normOp = normalizarCuenta(rawOp, rawOp);
+          const upper = String(normOp).toUpperCase();
+          if (['OTROS', 'MULTIRUTEO', 'REDESPACHO', 'CENTRALIZADO'].includes(upper)) return;
+          plannedClientCounts[normOp] = (plannedClientCounts[normOp] || 0) + 1;
+        }
+      });
+    });
+
+    const multiruteoKey = Object.keys(byAccount).find((k) => k.toUpperCase() === 'MULTIRUTEO');
+    if (multiruteoKey && byAccount[multiruteoKey]?.total > 0) {
+      const existingLower = new Set(Object.keys(byAccount).map((k) => k.toLowerCase()));
+      const candidates = Object.entries(plannedClientCounts).filter(
+        ([clientName, cnt]) => cnt > 0 && !existingLower.has(clientName.toLowerCase())
+      );
+      const totalCandWeight = candidates.reduce((acc, [, cnt]) => acc + cnt, 0);
+      if (totalCandWeight > 0) {
+        const multi = byAccount[multiruteoKey];
+        candidates.forEach(([clientName, cnt]) => {
+          const share = cnt / totalCandWeight;
+          byAccount[clientName] = {
+            cuenta: clientName,
+            total: multi.total * share,
+            entregado: multi.entregado * share,
+            incidencias: multi.incidencias * share,
+            segundaVuelta: multi.segundaVuelta * share,
+            enProceso: multi.enProceso * share
+          };
+        });
+        delete byAccount[multiruteoKey];
+      }
+    }
+
+    const total2daVuelta = Math.max(planned2daVuelta, statusCounts['2DA VUELTA']);
+
     const accountList = Object.values(byAccount)
       .map((a) => ({
         ...a,
@@ -839,6 +904,8 @@ export default function Indicadores() {
       hasHistoricalDays: filteredHist.length > 0,
       total,
       statusCounts,
+      planned2daVuelta,
+      total2daVuelta,
       onTimeCount,
       otifPct,
       negativeTotal,
@@ -849,7 +916,7 @@ export default function Indicadores() {
       topIncidentDestinations,
       criticalIncidents: criticalIncidents.slice(0, 15)
     };
-  }, [estatusHistList, estatusSnapshot, tiendasCriticas, startDate, endDate, includeSaturdays]);
+  }, [estatusHistList, estatusSnapshot, tiendasCriticas, transmittedAssignments, startDate, endDate, includeSaturdays]);
 
   // ============================================================================
   // 4. INDICADORES DE PLANIFICACIÓN Y PROCESOS INTERNOS
@@ -1079,7 +1146,7 @@ export default function Indicadores() {
         { Categoría: 'Dotación', Indicador: 'Días con Disponible + Externo simultáneo', Valor: staffMetrics.daysWithAvailableAndExternal },
         { Categoría: 'Servicio', Indicador: 'ON TIME (Estatus Diario)', Valor: `${serviceMetrics.otifPct}%` },
         { Categoría: 'Servicio', Indicador: 'No entregado (%)', Valor: `${serviceMetrics.negativePct}%` },
-        { Categoría: 'Servicio', Indicador: '2da Vuelta', Valor: serviceMetrics.statusCounts['2DA VUELTA'] },
+        { Categoría: 'Servicio', Indicador: '2da Vuelta', Valor: serviceMetrics.total2daVuelta },
         { Categoría: 'Procesos', Indicador: `Cambios en Planificación (${windowDays}d)`, Valor: `${processMetrics.changesPct}%` },
         { Categoría: 'Procesos', Indicador: 'Alertas Cadena de Frío / Lavado', Valor: processMetrics.coldMismatchCount }
       ];
@@ -1419,9 +1486,9 @@ export default function Indicadores() {
             />
             <KpiCard
               title="2da Vuelta"
-              value={serviceMetrics.statusCounts['2DA VUELTA']}
-              subtitle={`En ruta: ${serviceMetrics.statusCounts['EN RUTA']} · Parcial: ${serviceMetrics.statusCounts.PARCIAL}`}
-              tone={serviceMetrics.statusCounts['2DA VUELTA'] > 0 ? 'amber' : 'emerald'}
+              value={serviceMetrics.total2daVuelta}
+              subtitle={`Planificadas (2da+ vuelta): ${serviceMetrics.planned2daVuelta} · En ruta: ${serviceMetrics.statusCounts['EN RUTA']} · Parcial: ${serviceMetrics.statusCounts.PARCIAL}`}
+              tone={serviceMetrics.total2daVuelta > 0 ? 'amber' : 'emerald'}
               icon={Clock}
             />
             <KpiCard
@@ -1608,7 +1675,7 @@ export default function Indicadores() {
                         </g>
                       );
                     })}
-                    {serviceMetrics.accountList.slice(0, 10).map((a, idx, arr) => {
+                    {serviceMetrics.accountList.slice(0, 15).map((a, idx, arr) => {
                       const colW = 750 / Math.max(arr.length, 1);
                       const barW = Math.min(44, colW * 0.55);
                       const xCenter = 55 + idx * colW + colW / 2;

@@ -17,6 +17,7 @@ import { useAuthStore } from '../store/authStore';
 import { supabase } from '../lib/supabase';
 import DriveTimeMachineButton from './DriveTimeMachineButton';
 import { mergeAndUploadDayToDrive } from '../lib/googleDriveArchive';
+import { getBriefingOperation } from './Briefing';
 
 // Hojas oficiales a procesar
 export const HOJAS_OBJETIVO = [
@@ -962,6 +963,33 @@ export default function EstatusDiario() {
     setIsProcessing(true);
 
     try {
+      // Mapa auxiliar desde Ruteo/Planificación del día para resolver filas MULTIRUTEO al cliente real
+      const routeOpByRuta = new Map();
+      const stopOpByDestino = new Map();
+      const targetDmyNorm = normalizeDate(fechaCorte);
+      const allTransmitted = usePlanningStore.getState().transmittedAssignments || {};
+      const dayRoutes =
+        allTransmitted[targetDmyNorm] ||
+        allTransmitted[fechaCorte] ||
+        allTransmitted[isoTarget] ||
+        [];
+      if (Array.isArray(dayRoutes)) {
+        dayRoutes.forEach((r) => {
+          const rKey = String(r.ruta || r.route || '').trim().toUpperCase();
+          const rOp = getBriefingOperation(r);
+          if (rKey && rOp && !['OTROS', 'MULTIRUTEO', 'REDESPACHO'].includes(rOp.toUpperCase())) {
+            routeOpByRuta.set(rKey, rOp);
+          }
+          (r.paradas || []).forEach((p) => {
+            const pDest = normalizeDestino(p?.destino);
+            const pOp = inferirCuentaDesdeDestino(p?.destino) || getBriefingOperation(p) || getBriefingOperation(r);
+            if (pDest && pOp && !['OTROS', 'MULTIRUTEO', 'REDESPACHO'].includes(String(pOp).toUpperCase())) {
+              stopOpByDestino.set(pDest, pOp);
+            }
+          });
+        });
+      }
+
       // 1. Extracción y Limpieza de Hojas a consolidar
       const allRows = [];
 
@@ -1053,10 +1081,16 @@ export default function EstatusDiario() {
           const destino = destinoIdx !== -1 ? String(row[destinoIdx] || '').trim() : '';
           const codRechazo = codRechazoIdx !== -1 ? String(row[codRechazoIdx] || '').trim() : '';
 
-          // Si la fila proviene de MULTIRUTEO y aún figura como MULTIRUTEO, resolver nombre real del cliente desde Destino
+          // Si la fila proviene de MULTIRUTEO y aún figura como MULTIRUTEO, resolver nombre real del cliente desde Destino o Planificación
           let cuentaResuelta = cuentaFinal;
           if (esMultiruteo && cuentaResuelta.toUpperCase() === 'MULTIRUTEO') {
-            cuentaResuelta = inferirCuentaDesdeDestino(destino) || cuentaResuelta;
+            const inferred =
+              inferirCuentaDesdeDestino(destino) ||
+              stopOpByDestino.get(normalizeDestino(destino)) ||
+              routeOpByRuta.get(String(rutaFinal || '').trim().toUpperCase());
+            if (inferred) {
+              cuentaResuelta = normalizarCuenta(inferred, inferred);
+            }
           }
 
           // Clasificaciones especiales para Petrolera (aplica también si viene dentro de MULTIRUTEO)
