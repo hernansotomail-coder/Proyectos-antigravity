@@ -78,14 +78,13 @@ export const ESTADOS_AVANCE_GLOBAL = new Set([
   'ENTREGADO', 'EN EL PUNTO', 'RECHAZADO', 'L. CERRADO', 'PARCIAL', 'NO SALIO', 'RETORNANDO'
 ]);
 
-// Grupos de estados para la barra combinada (ordenados de izquierda a derecha para leerse de derecha a izquierda:
-// Pendiente -> Cargando -> En ruta -> Entregado -> Por retirar -> Redespacho)
+// Grupos de estados para la barra combinada (de izquierda a derecha, iniciando siempre con Entregado)
 export const ESTADOS_BARRA_COMBINADA = [
-  { key: 'redespacho', label: 'Redespacho', states: ['REDESPACHO'], barClass: 'bg-rose-200', textClass: 'text-rose-900' },
-  { key: 'por_retirar', label: 'Por retirar (2DA VUELTA)', states: ['2DA VUELTA'], barClass: 'bg-purple-200', textClass: 'text-purple-900' },
   { key: 'entregado', label: 'Entregado', states: ['ENTREGADO', 'EN EL PUNTO', 'PARCIAL'], barClass: 'bg-emerald-200', textClass: 'text-emerald-900' },
   { key: 'en_ruta', label: 'En ruta', states: ['EN RUTA'], barClass: 'bg-sky-200', textClass: 'text-sky-900' },
   { key: 'cargando', label: 'Cargando', states: ['LRI', 'CDC', 'POR SALIR'], barClass: 'bg-amber-200', textClass: 'text-amber-900' },
+  { key: 'por_retirar', label: 'Por retirar (2DA VUELTA)', states: ['2DA VUELTA'], barClass: 'bg-purple-200', textClass: 'text-purple-900' },
+  { key: 'redespacho', label: 'Redespacho', states: ['REDESPACHO'], barClass: 'bg-rose-200', textClass: 'text-rose-900' },
   { key: 'pendiente', label: 'Pendiente', states: ['PENDIENTE'], barClass: 'bg-slate-200', textClass: 'text-slate-700' }
 ];
 
@@ -2109,9 +2108,9 @@ export default function EstatusDiario() {
                     {/* MATRIZ 1A (IZQUIERDA): RESUMEN DE AVANCE POR CUENTA DE DESTINO */}
                     <div 
                       ref={tableRefRep4} 
-                      className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden w-full flex flex-col"
+                      className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden w-full flex flex-col h-full"
                     >
-                      <div className="px-5 py-4 bg-gradient-to-r from-slate-50 via-white to-amber-50/40 border-b border-slate-200/80 flex items-center justify-between gap-3">
+                      <div className="px-5 py-3.5 xl:h-[78px] bg-gradient-to-r from-slate-50 via-white to-amber-50/40 border-b border-slate-200/80 flex items-center justify-between gap-3">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2.5">
                             <span className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center text-xs font-black shrink-0 shadow-xs">
@@ -2121,7 +2120,7 @@ export default function EstatusDiario() {
                               Resumen de Avance por Cuenta de Destino
                             </h3>
                           </div>
-                          <p className="text-[11px] text-slate-500 mt-1 font-medium leading-snug">
+                          <p className="text-[10px] text-slate-500 mt-1 font-medium truncate" title="Exitosos: ENTREGADO, EN EL PUNTO, RECHAZADO, L. CERRADO, PARCIAL, NO SALIO, RETORNANDO">
                             Exitosos: ENTREGADO, EN EL PUNTO, RECHAZADO, L. CERRADO, PARCIAL, NO SALIO, RETORNANDO
                           </p>
                         </div>
@@ -2168,11 +2167,11 @@ export default function EstatusDiario() {
                       <div className="overflow-x-auto w-full flex-1">
                         <table className="w-full text-xs text-left border-collapse">
                           <thead>
-                            <tr className="bg-slate-900 text-slate-100 font-bold text-[11px] uppercase tracking-wider">
-                              <th className="py-3 px-4 border-r border-slate-800">Cuenta de Destino</th>
-                              <th className="py-3 px-3 text-center border-r border-slate-800">Exitosos</th>
-                              <th className="py-3 px-3 text-center border-r border-slate-800">Total</th>
-                              <th className="py-3 px-4 text-left min-w-[210px]">Progreso Visual</th>
+                            <tr className="bg-slate-900 text-slate-100 font-bold text-[11px] uppercase tracking-wider h-10">
+                              <th className="px-4 border-r border-slate-800">Cuenta de Destino</th>
+                              <th className="px-3 text-center border-r border-slate-800">Exitosos</th>
+                              <th className="px-3 text-center border-r border-slate-800">Total</th>
+                              <th className="px-4 text-left min-w-[210px]">Progreso Visual</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-100">
@@ -2182,21 +2181,21 @@ export default function EstatusDiario() {
                               return (
                                 <tr
                                   key={idx}
-                                  className={isTotal 
+                                  className={`h-11 ${isTotal 
                                     ? 'bg-slate-100/90 font-bold text-slate-900 border-t-2 border-slate-300' 
                                     : idx % 2 === 1 ? 'bg-slate-50/50 hover:bg-slate-100/60 transition-colors' : 'bg-white hover:bg-slate-100/60 transition-colors'
-                                  }
+                                  }`}
                                 >
-                                  <td className="py-2.5 px-4 font-semibold text-slate-800 border-r border-slate-100 whitespace-nowrap">
+                                  <td className="px-4 font-semibold text-slate-800 border-r border-slate-100 whitespace-nowrap">
                                     {row['Cuenta de Destino']}
                                   </td>
-                                  <td className="py-2.5 px-3 text-center font-semibold text-slate-700 border-r border-slate-100 tabular-nums">
+                                  <td className="px-3 text-center font-semibold text-slate-700 border-r border-slate-100 tabular-nums">
                                     {row['Registros Exitosos']}
                                   </td>
-                                  <td className="py-2.5 px-3 text-center font-semibold text-slate-700 border-r border-slate-100 tabular-nums">
+                                  <td className="px-3 text-center font-semibold text-slate-700 border-r border-slate-100 tabular-nums">
                                     {row['Total General']}
                                   </td>
-                                  <td className="py-2.5 px-4">
+                                  <td className="px-4">
                                     <div className="flex items-center gap-3">
                                       <div className="flex-1 bg-slate-100 rounded-full h-2.5 overflow-hidden ring-1 ring-slate-200/70">
                                         <div
@@ -2231,25 +2230,25 @@ export default function EstatusDiario() {
                     {/* MATRIZ 1B (DERECHA): DISTRIBUCIÓN PORCENTUAL DE ESTADOS POR CUENTA (BARRA COMBINADA) */}
                     <div
                       ref={tableRefRep4Estados}
-                      className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden w-full flex flex-col"
+                      className="bg-white rounded-2xl border border-slate-200/90 shadow-sm overflow-hidden w-full flex flex-col h-full"
                     >
-                      <div className="px-5 py-4 bg-gradient-to-r from-slate-50 via-white to-sky-50/40 border-b border-slate-200/80 flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2.5">
+                      <div className="px-5 py-3.5 xl:h-[78px] bg-gradient-to-r from-slate-50 via-white to-sky-50/40 border-b border-slate-200/80 flex items-center justify-between gap-3">
+                        <div className="min-w-0 flex items-center flex-wrap gap-x-2.5 gap-y-1.5">
+                          <div className="flex items-center gap-2 shrink-0">
                             <span className="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center text-xs font-black shrink-0 shadow-xs">
                               <BarChart3 size={14} />
                             </span>
-                            <h3 className="text-sm font-extrabold text-slate-900 tracking-tight truncate">
+                            <h3 className="text-sm font-extrabold text-slate-900 tracking-tight whitespace-nowrap">
                               Distribución de Estados por Cuenta (%)
                             </h3>
                           </div>
-                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 mt-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             {ESTADOS_BARRA_COMBINADA.map(g => (
                               <span
                                 key={g.key}
-                                className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-slate-600 bg-white px-2 py-0.5 rounded-md border border-slate-200/80 shadow-2xs"
+                                className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-700 bg-white px-1.5 py-0.5 rounded-md border border-slate-200/80 shadow-2xs whitespace-nowrap"
                               >
-                                <span className={`w-2 h-2 rounded-full ${g.barClass}`} />
+                                <span className={`w-2 h-2 rounded-full ${g.barClass} ring-1 ring-black/10`} />
                                 {g.label}
                               </span>
                             ))}
@@ -2298,13 +2297,13 @@ export default function EstatusDiario() {
                       <div className="overflow-x-auto w-full flex-1">
                         <table className="w-full text-xs text-left border-collapse">
                           <thead>
-                            <tr className="bg-slate-900 text-slate-100 font-bold text-[11px] uppercase tracking-wider">
-                              <th className="py-3 px-4 border-r border-slate-800 w-36">Cuenta</th>
-                              <th className="py-3 px-4">
+                            <tr className="bg-slate-900 text-slate-100 font-bold text-[11px] uppercase tracking-wider h-10">
+                              <th className="px-4 border-r border-slate-800 w-36">Cuenta</th>
+                              <th className="px-4">
                                 <div className="flex items-center justify-between gap-2">
                                   <span>Composición por Estado (%)</span>
                                   <span className="text-[10px] font-medium text-slate-400 normal-case tracking-normal">
-                                    ← Redespacho · · · Pendiente →
+                                    ← Entregado · · · Pendiente →
                                   </span>
                                 </div>
                               </th>
@@ -2329,16 +2328,16 @@ export default function EstatusDiario() {
                               return (
                                 <tr
                                   key={idx}
-                                  className={isTotal
+                                  className={`h-11 ${isTotal
                                     ? 'bg-slate-100/90 font-bold text-slate-900 border-t-2 border-slate-300'
                                     : idx % 2 === 1 ? 'bg-slate-50/50 hover:bg-slate-100/60 transition-colors' : 'bg-white hover:bg-slate-100/60 transition-colors'
-                                  }
+                                  }`}
                                 >
-                                  <td className="py-2.5 px-4 font-semibold text-slate-800 border-r border-slate-100 whitespace-nowrap">
+                                  <td className="px-4 font-semibold text-slate-800 border-r border-slate-100 whitespace-nowrap">
                                     {cuenta}
                                   </td>
-                                  <td className="py-2 px-4">
-                                    <div className="w-full h-7 bg-slate-100 rounded-lg overflow-hidden flex ring-1 ring-slate-200/80 shadow-2xs">
+                                  <td className="px-4">
+                                    <div className="w-full h-6 bg-slate-100 rounded-lg overflow-hidden flex ring-1 ring-slate-200/80 shadow-2xs">
                                       {segments.map(seg => {
                                         if (seg.pct <= 0) return null;
                                         return (
