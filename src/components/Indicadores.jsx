@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react'
 import {
   Activity, Truck, Users, CheckCircle2, AlertTriangle, Calendar,
   RefreshCw, Download, ShieldCheck, Wrench, Clock, TrendingUp,
-  Layers, FileWarning, BarChart3, Zap
+  Layers, FileWarning, BarChart3, Zap, Droplets
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { toast } from 'sonner';
@@ -18,6 +18,7 @@ import { useTiendasCriticasStore, normalizeDestino } from '../store/tiendasCriti
 import { parseDocDate, getCertExpirationInfo } from './FleetDashboard';
 import { clasificarClientePetrolera, normalizarCuenta, inferirCuentaDesdeDestino } from './EstatusDiario';
 import { getBriefingOperation } from './Briefing';
+import { matchVehicleByCode, normalizeVehicleCode } from '../lib/vehicleMatcher';
 import { Button } from './ui/Button';
 
 const TABS = [
@@ -175,6 +176,7 @@ export default function Indicadores() {
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [estatusSnapshot, setEstatusSnapshot] = useState(null);
   const [estatusHistList, setEstatusHistList] = useState([]);
+  const [washRecords, setWashRecords] = useState([]);
   const [lastLoadedRange, setLastLoadedRange] = useState('');
 
   const fleetList = useFleetStore((s) => s.fleetList);
@@ -189,6 +191,7 @@ export default function Indicadores() {
   const tiendasCriticas = useTiendasCriticasStore((s) => s.tiendas);
 
   const hasFetchedInitialRef = useRef(false);
+  const hasFetchedWashRef = useRef(false);
 
   // Carga bajo demanda y acotada (máximo 31 días): evita consultas repetidas o Realtime adicional
   const loadWindowData = useCallback(async (sIso, eIso, forceRefresh = false) => {
@@ -218,6 +221,23 @@ export default function Indicadores() {
       }
       if (forceRefresh || !changeHistoryList || changeHistoryList.length === 0) {
         tasks.push(loadChangeHistory?.());
+      }
+
+      // Leer registros de Certificación de lavado (registro_servicios_flota)
+      if (forceRefresh || !hasFetchedWashRef.current) {
+        tasks.push(
+          supabase
+            .from('registro_servicios_flota')
+            .select('id, camion, fecha_registro')
+            .order('fecha_registro', { ascending: false })
+            .then(({ data, error }) => {
+              if (!error && Array.isArray(data)) {
+                setWashRecords(data);
+                hasFetchedWashRef.current = true;
+              }
+            })
+            .catch(() => {})
+        );
       }
 
       // Leer corte actual (__estatus_diario__) + histórico liviano del rango (__estatus_hist__*)
@@ -348,6 +368,18 @@ export default function Indicadores() {
     let washValid = 0;
     let washMissing = 0;
 
+    // Indexar registros de Certificación de lavado (registro_servicios_flota)
+    const washedVehicleIds = new Set();
+    const washedCodes = new Set();
+    (washRecords || []).forEach((rec) => {
+      const matched = matchVehicleByCode(rec.camion, '', fleetList);
+      if (matched?.id) washedVehicleIds.add(matched.id);
+      const normCamion = normalizeVehicleCode(rec.camion);
+      if (normCamion) washedCodes.add(normCamion);
+    });
+
+    const unwashedTrucks = [];
+
     ownFleet.forEach((v) => {
       const info = getCertExpirationAtRef(v.ultima_certificacion || v.fecha_ultimo_lavado, refIso);
       if (info.diffDays === null) {
@@ -359,7 +391,30 @@ export default function Indicadores() {
       } else {
         washValid += 1;
       }
+
+      const normInt = normalizeVehicleCode(v.internal_number);
+      const normPlate = normalizeVehicleCode(v.plate);
+      const hasWashRecord =
+        (v.id && washedVehicleIds.has(v.id)) ||
+        (normInt && washedCodes.has(normInt)) ||
+        (normPlate && washedCodes.has(normPlate)) ||
+        Boolean(v.fecha_ultimo_lavado && String(v.fecha_ultimo_lavado).trim()) ||
+        Boolean(v.ultima_certificacion && String(v.ultima_certificacion).trim());
+
+      if (!hasWashRecord) {
+        unwashedTrucks.push({
+          code: getTruckCode(v),
+          plate: v.plate || '-',
+          vehicleType: v.type || '-',
+          operation: v.operation || '-',
+          inTaller: isVehicleEnTaller(v)
+        });
+      }
     });
+
+    unwashedTrucks.sort((a, b) =>
+      String(a.code || '').localeCompare(String(b.code || ''), undefined, { numeric: true, sensitivity: 'base' })
+    );
 
     const operationalOwn = Math.max(0, ownFleet.length - inTaller.length);
     const availabilityPct = ownFleet.length > 0
@@ -382,9 +437,10 @@ export default function Indicadores() {
       washExpired,
       washExpiring7,
       washValid,
-      washMissing
+      washMissing,
+      unwashedTrucks
     };
-  }, [fleetList, startDate, endDate]);
+  }, [fleetList, washRecords, startDate, endDate]);
 
   // ============================================================================
   // 2. INDICADORES DE DOTACIÓN, ASISTENCIA Y COBERTURA
@@ -1141,6 +1197,7 @@ export default function Indicadores() {
         { Categoría: 'Flota', Indicador: 'Documentos Vencidos', Valor: fleetMetrics.expiredDocs },
         { Categoría: 'Flota', Indicador: 'Documentos por Vencer (0-15d)', Valor: fleetMetrics.expiring15 },
         { Categoría: 'Flota', Indicador: 'Lavados/Certificaciones Vencidas', Valor: fleetMetrics.washExpired },
+        { Categoría: 'Flota', Indicador: 'Camiones sin Lavado', Valor: fleetMetrics.unwashedTrucks.length },
         { Categoría: 'Dotación', Indicador: `Ausentismo + Licencias (${windowDays}d)`, Valor: `${staffMetrics.absenteeismPct}%` },
         { Categoría: 'Dotación', Indicador: `Dependencia Rutas Externas (${windowDays}d)`, Valor: `${staffMetrics.externalDependencyPct}%` },
         { Categoría: 'Dotación', Indicador: 'Días con Disponible + Externo simultáneo', Valor: staffMetrics.daysWithAvailableAndExternal },
@@ -1157,6 +1214,21 @@ export default function Indicadores() {
       }
       if (fleetMetrics.docAlerts.length > 0) {
         XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(fleetMetrics.docAlerts), 'Alertas Documentos');
+      }
+      if (fleetMetrics.unwashedTrucks.length > 0) {
+        XLSX.utils.book_append_sheet(
+          wb,
+          XLSX.utils.json_to_sheet(
+            fleetMetrics.unwashedTrucks.map((t) => ({
+              Código: t.code,
+              Patente: t.plate,
+              'Tipo de vehículo': t.vehicleType,
+              Operación: t.operation,
+              Estado: t.inTaller ? 'En Taller' : 'Sin lavado'
+            }))
+          ),
+          'Camiones sin lavado'
+        );
       }
 
       XLSX.writeFile(wb, `Indicadores_Gestion_${getIsoDaysAgo(0)}.xlsx`);
@@ -1380,6 +1452,60 @@ export default function Indicadores() {
                 </div>
               )}
             </div>
+          </div>
+
+          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h3 className="text-sm font-black text-slate-800 flex items-center gap-2">
+                <Droplets className="w-4 h-4 text-rose-600" />
+                Camiones sin lavado
+              </h3>
+              <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
+                fleetMetrics.unwashedTrucks.length > 0
+                  ? 'bg-rose-100 text-rose-700'
+                  : 'bg-emerald-100 text-emerald-700'
+              }`}>
+                {fleetMetrics.unwashedTrucks.length} {fleetMetrics.unwashedTrucks.length === 1 ? 'camión' : 'camiones'}
+              </span>
+            </div>
+            {fleetMetrics.unwashedTrucks.length === 0 ? (
+              <p className="text-xs text-slate-500 py-6 text-center">
+                Todos los camiones de la flota propia cuentan con registro de lavado en Certificación de lavado.
+              </p>
+            ) : (
+              <div className="overflow-x-auto max-h-80">
+                <table className="w-full text-xs">
+                  <thead className="sticky top-0 bg-white">
+                    <tr className="border-b border-slate-100 text-slate-500 text-left">
+                      <th className="py-2 font-bold">Código</th>
+                      <th className="py-2 font-bold">Patente</th>
+                      <th className="py-2 font-bold">Tipo de vehículo</th>
+                      <th className="py-2 font-bold">Operación</th>
+                      <th className="py-2 font-bold text-right">Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {fleetMetrics.unwashedTrucks.map((t) => (
+                      <tr key={`${t.code}-${t.plate}`}>
+                        <td className="py-2 font-bold text-slate-800">{t.code}</td>
+                        <td className="py-2 font-mono text-slate-600">{t.plate}</td>
+                        <td className="py-2 text-slate-600">{t.vehicleType}</td>
+                        <td className="py-2 text-slate-600">{t.operation}</td>
+                        <td className="py-2 text-right">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            t.inTaller
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-rose-100 text-rose-700'
+                          }`}>
+                            {t.inTaller ? 'En Taller · Sin lavado' : 'Sin lavado'}
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}

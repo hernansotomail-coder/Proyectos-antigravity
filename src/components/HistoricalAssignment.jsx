@@ -13,6 +13,35 @@ import { findFarthestComunaForRoute } from './RuteoView';
 import { getBriefingOperation } from './Briefing';
 import DriveTimeMachineButton from './DriveTimeMachineButton';
 
+const COMUNAS_RM = new Set([
+  'CERRILLOS', 'CERRO NAVIA', 'CONCHALI', 'EL BOSQUE', 'ESTACION CENTRAL',
+  'HUECHURABA', 'INDEPENDENCIA', 'LA CISTERNA', 'LA FLORIDA', 'LA GRANJA',
+  'LA PINTANA', 'LA REINA', 'LAS CONDES', 'LO BARNECHEA', 'LO ESPEJO',
+  'LO PRADO', 'MACUL', 'MAIPU', 'NUNOA', 'PEDRO AGUIRRE CERDA',
+  'PENALOLEN', 'PROVIDENCIA', 'PUDAHUEL', 'QUILICURA', 'QUINTA NORMAL',
+  'RECOLETA', 'RENCA', 'SAN JOAQUIN', 'SAN MIGUEL', 'SAN RAMON',
+  'SANTIAGO', 'SANTIAGO CENTRO', 'VITACURA',
+  'PUENTE ALTO', 'PIRQUE', 'SAN JOSE DE MAIPO',
+  'COLINA', 'LAMPA', 'TILTIL', 'TIL TIL',
+  'SAN BERNARDO', 'BUIN', 'CALERA DE TANGO', 'PAINE',
+  'MELIPILLA', 'ALHUE', 'CURACAVI', 'MARIA PINTO', 'SAN PEDRO',
+  'TALAGANTE', 'EL MONTE', 'ISLA DE MAIPO', 'PADRE HURTADO', 'PENAFLOR',
+  'RM', 'REGION METROPOLITANA'
+]);
+
+function getRegionFromReferencia(referencia) {
+  if (!referencia) return 'REG';
+  const norm = String(referencia)
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  if (COMUNAS_RM.has(norm) || norm.includes('METROPOLITANA')) {
+    return 'RM';
+  }
+  return 'REG';
+}
+
 // COMPONENTE MULTI-SELECT DROPDOWN REUTILIZABLE
 function MultiSelectFilter({ label, options, selectedValues, onChange, placeholder = 'Todos' }) {
   const [isOpen, setIsOpen] = useState(false);
@@ -166,7 +195,15 @@ function MultiSelectFilter({ label, options, selectedValues, onChange, placehold
 }
 
 export default function HistoricalAssignment() {
-  const { savedHistoryList, savedRuteoByDate, transmittedAssignments, initPlanningFromDb, loadHistoricalSnapshots } = usePlanningStore();
+  const {
+    savedHistoryList,
+    savedRuteoByDate,
+    transmittedAssignments,
+    availableDbDates,
+    initPlanningFromDb,
+    loadHistoricalSnapshots,
+    loadAssignmentDateFromDb
+  } = usePlanningStore();
 
   useEffect(() => {
     initPlanningFromDb?.();
@@ -176,13 +213,15 @@ export default function HistoricalAssignment() {
   // Fechas disponibles en el historial (ordenadas cronológicamente de más reciente a más antigua)
   const historyDates = useMemo(() => {
     const set = new Set();
+    (availableDbDates || []).forEach(f => set.add(f));
     (savedHistoryList || []).forEach(h => set.add(h.fecha));
     Object.keys(savedRuteoByDate || {}).forEach(f => set.add(f));
     Object.keys(transmittedAssignments || {}).forEach(f => set.add(f));
     return sortDatesDescending(Array.from(set));
-  }, [savedHistoryList, savedRuteoByDate, transmittedAssignments]);
+  }, [availableDbDates, savedHistoryList, savedRuteoByDate, transmittedAssignments]);
 
   const [selectedDate, setSelectedDate] = useState(() => historyDates[0] || '28-10-2026');
+  const [isLoadingSelectedDate, setIsLoadingSelectedDate] = useState(false);
 
   // Mantener fecha válida si cambian las fechas
   useEffect(() => {
@@ -212,6 +251,20 @@ export default function HistoricalAssignment() {
     }
     return (savedRuteoByDate && savedRuteoByDate[selectedDate]) || [];
   }, [transmittedAssignments, savedHistoryList, savedRuteoByDate, selectedDate]);
+
+  // Cargar bajo demanda desde Supabase si la fecha seleccionada existe en BD pero aún no está en memoria
+  useEffect(() => {
+    if (!selectedDate || activeRecords.length > 0) return;
+    if (!availableDbDates || !availableDbDates.includes(selectedDate)) return;
+    if (!loadAssignmentDateFromDb) return;
+
+    let cancelled = false;
+    setIsLoadingSelectedDate(true);
+    loadAssignmentDateFromDb(selectedDate).finally(() => {
+      if (!cancelled) setIsLoadingSelectedDate(false);
+    });
+    return () => { cancelled = true; };
+  }, [selectedDate, activeRecords.length, availableDbDates, loadAssignmentDateFromDb]);
 
   // Listas de opciones para los multi-filtros
   const conductoresList = useMemo(() => {
@@ -384,6 +437,7 @@ export default function HistoricalAssignment() {
         const paradas = r.paradas || [];
         const auxStr = [r.aux1_name, r.aux2_name].filter(Boolean).join(' / ') || '-';
         const referenciaDestino = findFarthestComunaForRoute(r);
+        const regionDestino = getRegionFromReferencia(referenciaDestino);
 
         if (paradas.length > 0) {
           paradas.forEach(p => {
@@ -410,7 +464,8 @@ export default function HistoricalAssignment() {
               'Peso (kg)': p.peso,
               'Cajas (CJ)': p.cantCJ,
               'Transportista': r.transportista || '-',
-              'Referencia': referenciaDestino
+              'Referencia': referenciaDestino,
+              'Región': regionDestino
             });
           });
         } else {
@@ -432,7 +487,8 @@ export default function HistoricalAssignment() {
             'Peso (kg)': r.peso || 0,
             'Locales': r.locales,
             'Transportista': r.transportista || '-',
-            'Referencia': referenciaDestino
+            'Referencia': referenciaDestino,
+            'Región': regionDestino
           });
         }
       });
@@ -460,6 +516,7 @@ export default function HistoricalAssignment() {
       const rows = recordsToExport.map(r => {
         const auxStr = [r.aux1_name, r.aux2_name].filter(Boolean).join(' / ') || '-';
         const referenciaDestino = findFarthestComunaForRoute(r);
+        const regionDestino = getRegionFromReferencia(referenciaDestino);
         return {
           'Fecha': r.fecha,
           'Conductor': r.conductor_name || 'Sin asignar',
@@ -475,7 +532,8 @@ export default function HistoricalAssignment() {
           'Peso (kg)': parseFloat(r.peso) || 0,
           'CJ': parseInt(r.cantCJ || r.cajas, 10) || 0,
           'Transportista': r.transportista || '-',
-          'Referencia': referenciaDestino
+          'Referencia': referenciaDestino,
+          'Región': regionDestino
         };
       });
 
@@ -536,7 +594,11 @@ export default function HistoricalAssignment() {
           
           {/* Selector de Fecha */}
           <div className="flex items-center gap-2 bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-xl">
-            <Calendar size={18} className="text-blue-600 shrink-0" />
+            {isLoadingSelectedDate ? (
+              <RefreshCw size={18} className="text-blue-600 shrink-0 animate-spin" />
+            ) : (
+              <Calendar size={18} className="text-blue-600 shrink-0" />
+            )}
             <div className="flex flex-col">
               <span className="text-[9px] font-bold text-blue-800 uppercase tracking-wide">
                 Fecha Guardada
@@ -676,6 +738,7 @@ export default function HistoricalAssignment() {
                 <th className="px-2.5 py-2.5 text-right font-mono">CJ</th>
                 <th className="px-3 py-2.5 text-purple-700">Transportista</th>
                 <th className="px-2.5 py-2.5">Referencia</th>
+                <th className="px-2.5 py-2.5 text-center">Región</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 bg-white">
@@ -683,6 +746,8 @@ export default function HistoricalAssignment() {
                 const rowKey = r.id || `${r.fecha}-${r.ruta}-${rIdx}`;
                 const isExpanded = !!expandedKeys[rowKey];
                 const paradas = r.paradas || [];
+                const referenciaDestino = findFarthestComunaForRoute(r);
+                const regionDestino = getRegionFromReferencia(referenciaDestino);
 
                 return (
                   <React.Fragment key={rowKey}>
@@ -810,9 +875,20 @@ export default function HistoricalAssignment() {
 
                       {/* Referencia (destino más lejano que viene del Ruteo) */}
                       <td className="px-2.5 py-2">
-                        <span className="text-[10px] bg-blue-50 text-blue-800 border border-blue-200 px-2 py-0.5 rounded-full font-bold flex items-center gap-1 w-fit" title={`Destino más lejano: ${findFarthestComunaForRoute(r)}`}>
+                        <span className="text-[10px] bg-blue-50 text-blue-800 border border-blue-200 px-2 py-0.5 rounded-full font-bold flex items-center gap-1 w-fit" title={`Destino más lejano: ${referenciaDestino}`}>
                           <MapPin size={10} className="text-blue-600 shrink-0" />
-                          {findFarthestComunaForRoute(r)}
+                          {referenciaDestino}
+                        </span>
+                      </td>
+
+                      {/* Región (RM si Referencia pertenece a Región Metropolitana, REG en caso contrario) */}
+                      <td className="px-2.5 py-2 text-center">
+                        <span className={`text-[10px] px-2 py-0.5 rounded-full font-black border inline-block ${
+                          regionDestino === 'RM'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-amber-50 text-amber-800 border-amber-200'
+                        }`}>
+                          {regionDestino}
                         </span>
                       </td>
                     </tr>
@@ -820,7 +896,7 @@ export default function HistoricalAssignment() {
                     {/* Desglose de Paradas al expandir la fila */}
                     {isExpanded && (
                       <tr className="bg-slate-50/80">
-                        <td colSpan="14" className="p-3 pl-8">
+                        <td colSpan="15" className="p-3 pl-8">
                           <div className="bg-white border border-slate-200 rounded-xl p-3 shadow-inner">
                             <h5 className="font-bold text-xs text-slate-700 mb-2 flex items-center gap-1.5">
                               <MapPin size={14} className="text-red-500" />
@@ -879,7 +955,7 @@ export default function HistoricalAssignment() {
 
               {filteredRecords.length === 0 && (
                 <tr>
-                  <td colSpan="14" className="p-12 text-center text-slate-400 text-xs italic">
+                  <td colSpan="15" className="p-12 text-center text-slate-400 text-xs italic">
                     No hay registros históricos encontrados para los filtros seleccionados en {selectedDate}.
                   </td>
                 </tr>
