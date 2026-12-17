@@ -29,13 +29,26 @@ const COMUNAS_RM = new Set([
   'RM', 'REGION METROPOLITANA'
 ]);
 
-function getRegionFromReferencia(referencia) {
-  if (!referencia) return 'REG';
-  const norm = String(referencia)
+function normalizeRegionText(val) {
+  return String(val || '')
     .trim()
     .toUpperCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
+}
+
+function getRegionFromReferencia(referencia, record = null) {
+  if (record) {
+    const destinos = [
+      record.destino,
+      ...(Array.isArray(record.paradas) ? record.paradas.map(p => p?.destino) : [])
+    ];
+    if (destinos.some(d => normalizeRegionText(d).includes('ANGLO TORTOLAS ALI'))) {
+      return 'REG';
+    }
+  }
+  if (!referencia) return 'REG';
+  const norm = normalizeRegionText(referencia);
   if (COMUNAS_RM.has(norm) || norm.includes('METROPOLITANA')) {
     return 'RM';
   }
@@ -437,7 +450,7 @@ export default function HistoricalAssignment() {
         const paradas = r.paradas || [];
         const auxStr = [r.aux1_name, r.aux2_name].filter(Boolean).join(' / ') || '-';
         const referenciaDestino = findFarthestComunaForRoute(r);
-        const regionDestino = getRegionFromReferencia(referenciaDestino);
+        const regionDestino = getRegionFromReferencia(referenciaDestino, r);
 
         if (paradas.length > 0) {
           paradas.forEach(p => {
@@ -516,7 +529,7 @@ export default function HistoricalAssignment() {
       const rows = recordsToExport.map(r => {
         const auxStr = [r.aux1_name, r.aux2_name].filter(Boolean).join(' / ') || '-';
         const referenciaDestino = findFarthestComunaForRoute(r);
-        const regionDestino = getRegionFromReferencia(referenciaDestino);
+        const regionDestino = getRegionFromReferencia(referenciaDestino, r);
         return {
           'Fecha': r.fecha,
           'Conductor': r.conductor_name || 'Sin asignar',
@@ -747,7 +760,7 @@ export default function HistoricalAssignment() {
                 const isExpanded = !!expandedKeys[rowKey];
                 const paradas = r.paradas || [];
                 const referenciaDestino = findFarthestComunaForRoute(r);
-                const regionDestino = getRegionFromReferencia(referenciaDestino);
+                const regionDestino = getRegionFromReferencia(referenciaDestino, r);
 
                 return (
                   <React.Fragment key={rowKey}>
