@@ -1446,7 +1446,7 @@ export default function AssignmentControl() {
       const pId = p.id || `${currentAperturarSource.ruta}-${idx}`;
       return aperturarSelectedParadaIds.includes(pId);
     });
-    const ambienteOrder = ['S', 'R', 'C'];
+    const ambienteOrder = ['C', 'R', 'S'];
     const foundAmbientes = Array.from(
       new Set(
         selectedParadas
