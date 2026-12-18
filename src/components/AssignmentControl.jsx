@@ -471,7 +471,8 @@ export default function AssignmentControl() {
   useEffect(() => {
     fetchStaff();
     fetchFleet();
-  }, [fetchStaff, fetchFleet]);
+    initPlanningFromDb?.();
+  }, [fetchStaff, fetchFleet, initPlanningFromDb]);
 
   useEffect(() => {
     if (isoActiveDate && isoActiveDate.includes('-')) {

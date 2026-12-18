@@ -2581,6 +2581,14 @@ export const usePlanningStore = create((set, get) => ({
             totalUpdated++;
           } else {
             // Nueva ruta especial: crear registro listo para asignar en Disponibilización
+            const masterOp = findOperationForRoute(rutaClean);
+            const resolvedTransp = ensureRowTransportista({
+              ruta: rutaClean,
+              transportista: sr.transportista,
+              paradas: sr.paradas
+            });
+            const resolvedOp = getOperacionName(rutaClean, sr.nombreRuta, resolvedTransp);
+            const resolvedDenom = masterOp?.denominacion || sr.nombreRuta || `Ruta ${rutaClean}`;
             const newAssignmentRow = {
               id: `disp-${targetFecha}-${rutaClean}-${Date.now()}-${sr.idx}-${Math.random().toString(36).substring(2, 6)}`,
               fecha: targetFecha,
@@ -2596,8 +2604,11 @@ export const usePlanningStore = create((set, get) => ({
               n_vuelta: '',
               tipo_servicio: 'Distribución',
               ruta: rutaClean,
-              cliente: sr.nombreRuta || `Ruta ${rutaClean}`,
-              transportista: sr.transportista || '',
+              cliente: resolvedOp || sr.nombreRuta || `Ruta ${rutaClean}`,
+              operacion: resolvedOp || sr.nombreRuta || `Ruta ${rutaClean}`,
+              denominacion: resolvedDenom,
+              transportista: resolvedTransp,
+              codigo_transportista: resolvedTransp,
               referencia: 'Ruta Especial',
               locales: sr.recuentoDestino || (new Set((sr.paradas || []).map(p => p.destino)).size) || 1,
               m3: Number(parseFloat(sr.sumaVolumen || 0).toFixed(4)),
@@ -2625,21 +2636,74 @@ export const usePlanningStore = create((set, get) => ({
       }
 
       await persistAssignments(nextAssignments);
+      if (latestSynced.savedHistoryList) {
+        persistHistoryToDb(latestSynced.savedHistoryList);
+      }
 
-      // Sincronizar también con transformedRoutes para que aparezcan en Ruteo
+      // Sincronizar también con transformedRoutes (localStorage + Supabase __transformed_routes__) para que aparezcan en Asignación diaria y Ruteo en todos los computadores
       const nextTransformed = [...transformedRoutes];
       specialRoutes.forEach(sr => {
-        const idx = nextTransformed.findIndex(r => String(r.ruta).trim() === String(sr.ruta).trim());
+        const rutaClean = String(sr.ruta).trim();
+        const masterOp = findOperationForRoute(rutaClean);
+        const resolvedTransp = ensureRowTransportista({
+          ruta: rutaClean,
+          transportista: sr.transportista,
+          paradas: sr.paradas
+        });
+        const resolvedOp = getOperacionName(rutaClean, sr.nombreRuta, resolvedTransp);
+        const resolvedDenom = masterOp?.denominacion || sr.nombreRuta || `Ruta ${rutaClean}`;
+        const ambientes = Array.from(new Set((sr.paradas || []).map(p => p.ambiente).filter(Boolean))).sort();
+        const enrichedSr = {
+          ...sr,
+          ruta: rutaClean,
+          fecha: normalizeDate(sr.fecha || sr.Fecha) || fallbackFecha,
+          nombreRuta: resolvedDenom,
+          denominacion: resolvedDenom,
+          operacion: resolvedOp,
+          cliente: resolvedOp,
+          transportista: resolvedTransp,
+          codigo_transportista: resolvedTransp,
+          ambientes: ambientes.length > 0 ? ambientes : (sr.ambientes || ['S']),
+          isStandard4Digit: /^[1-9]\d{3}$/.test(rutaClean),
+          isSpecialRoute: true
+        };
+
+        const idx = nextTransformed.findIndex(r => String(r.ruta).trim() === rutaClean);
         if (idx >= 0) {
-          nextTransformed[idx] = { ...nextTransformed[idx], ...sr, isSpecialRoute: true };
+          const existing = nextTransformed[idx];
+          const existingParadas = existing.paradas || [];
+          const existingDestinos = new Set(existingParadas.map(p => String(p.destino || '').trim().toUpperCase()));
+          const extraParadas = (enrichedSr.paradas || []).filter(p => !existingDestinos.has(String(p.destino || '').trim().toUpperCase()));
+          const mergedParadas = [...existingParadas, ...extraParadas];
+          const mergedAmbs = Array.from(new Set(mergedParadas.map(p => p.ambiente).filter(Boolean))).sort();
+          nextTransformed[idx] = {
+            ...existing,
+            ...enrichedSr,
+            paradas: mergedParadas,
+            ambientes: mergedAmbs.length > 0 ? mergedAmbs : enrichedSr.ambientes,
+            recuentoDestino: new Set(mergedParadas.map(p => p.destino).filter(Boolean)).size || enrichedSr.recuentoDestino,
+            isSpecialRoute: true
+          };
         } else {
-          nextTransformed.push({ ...sr, isSpecialRoute: true });
+          nextTransformed.push(enrichedSr);
         }
       });
+
+      const primaryFecha = Array.from(routesByDate.keys())[0] || fallbackFecha;
+      persistTransformedRoutes(nextTransformed, { fileName: get().fileName || 'Rutas Especiales', date: primaryFecha });
+      const trDbOk = await persistTransformedRoutesToDb(nextTransformed, {
+        fileName: get().fileName || 'Rutas Especiales',
+        date: primaryFecha
+      });
+      if (!trDbOk) {
+        allCloudOk = false;
+      }
 
       set({
         transmittedAssignments: nextAssignments,
         transformedRoutes: nextTransformed,
+        isTransformed: true,
+        selectedDisponibilizarDate: primaryFecha,
         ...latestSynced,
         cloudSyncStatus: allCloudOk ? 'synced' : 'error',
         ...(allCloudOk ? { lastCloudSync: new Date().toISOString() } : {})
