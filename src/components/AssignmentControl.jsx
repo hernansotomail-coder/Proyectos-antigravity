@@ -15,7 +15,13 @@ import { useAuthStore } from '../store/authStore';
 import { supabase } from '../lib/supabase';
 import { Button } from './ui/Button';
 import { getBriefingOperation } from './Briefing';
+import { getDisponibilizacionClienteName } from '../data/operacionesMaster';
 import DriveTimeMachineButton from './DriveTimeMachineButton';
+
+// Nombre de cliente mostrado en Disponibilización (soporta Mantenedor de rutas y 4840-4845 -> "Oxxo hielo")
+const getDisponibilizacionCliente = (row) => {
+  return getDisponibilizacionClienteName(row, getBriefingOperation(row));
+};
 
 // Badge para columna Ambiente
 export function AmbienteBadge({ ambiente }) {
@@ -1047,7 +1053,7 @@ export default function AssignmentControl() {
       }
 
       if (matrixFilterCliente) {
-        const opName = getBriefingOperation(a);
+        const opName = getDisponibilizacionCliente(a);
         const search = matrixFilterCliente.toLowerCase();
         if (!String(a.cliente || '').toLowerCase().includes(search) && !opName.toLowerCase().includes(search)) {
           return false;
@@ -1081,8 +1087,8 @@ export default function AssignmentControl() {
       } else if (matrixSortCol === 'ruta') {
         cmp = String(valA || '').localeCompare(String(valB || ''), undefined, { numeric: true, sensitivity: 'base' });
       } else if (matrixSortCol === 'cliente') {
-        const cliA = getBriefingOperation(a) || a.cliente || '';
-        const cliB = getBriefingOperation(b) || b.cliente || '';
+        const cliA = getDisponibilizacionCliente(a);
+        const cliB = getDisponibilizacionCliente(b);
         cmp = cliA.localeCompare(cliB, undefined, { sensitivity: 'base' });
       } else {
         cmp = String(valA || '').localeCompare(String(valB || ''), undefined, { sensitivity: 'base' });
@@ -1124,9 +1130,9 @@ export default function AssignmentControl() {
         if (!selectedTransportistas.includes(trans)) return;
       }
 
-      // Filtro Cliente (con compatibilidad de Operación Briefing)
+      // Filtro Cliente (con compatibilidad de Operación Briefing y Oxxo hielo)
       if (matrixFilterCliente) {
-        const opName = getBriefingOperation(row);
+        const opName = getDisponibilizacionCliente(row);
         const search = matrixFilterCliente.toLowerCase();
         if (!String(row.cliente || '').toLowerCase().includes(search) && !opName.toLowerCase().includes(search)) {
           return;
@@ -3042,8 +3048,8 @@ export default function AssignmentControl() {
                         </td>
 
                         {/* 11. Cliente */}
-                        <td className="px-2.5 py-2 font-medium text-slate-700 max-w-[150px] truncate" title={getBriefingOperation(row) || row.cliente}>
-                          {getBriefingOperation(row) || row.cliente}
+                        <td className="px-2.5 py-2 font-medium text-slate-700 max-w-[150px] truncate" title={getDisponibilizacionCliente(row)}>
+                          {getDisponibilizacionCliente(row)}
                         </td>
 
                         {/* 12. Locales (sin color) */}

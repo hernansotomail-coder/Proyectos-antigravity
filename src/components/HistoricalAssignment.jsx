@@ -11,7 +11,12 @@ import { Button } from './ui/Button';
 import { AmbienteBadge } from './DailyPlanning';
 import { findFarthestComunaForRoute } from './RuteoView';
 import { getBriefingOperation } from './Briefing';
+import { getDisponibilizacionClienteName } from '../data/operacionesMaster';
 import DriveTimeMachineButton from './DriveTimeMachineButton';
+
+const getDisponibilizacionCliente = (row) => {
+  return getDisponibilizacionClienteName(row, getBriefingOperation(row));
+};
 
 const COMUNAS_RM = new Set([
   'CERRILLOS', 'CERRO NAVIA', 'CONCHALI', 'EL BOSQUE', 'ESTACION CENTRAL',
@@ -213,10 +218,13 @@ export default function HistoricalAssignment() {
     savedRuteoByDate,
     transmittedAssignments,
     availableDbDates,
+    loadedDriveDates,
     initPlanningFromDb,
     loadHistoricalSnapshots,
     loadAssignmentDateFromDb
   } = usePlanningStore();
+
+  const fetchedDbDatesRef = useRef(new Set());
 
   useEffect(() => {
     initPlanningFromDb?.();
@@ -265,19 +273,29 @@ export default function HistoricalAssignment() {
     return (savedRuteoByDate && savedRuteoByDate[selectedDate]) || [];
   }, [transmittedAssignments, savedHistoryList, savedRuteoByDate, selectedDate]);
 
-  // Cargar bajo demanda desde Supabase si la fecha seleccionada existe en BD pero aún no está en memoria
+  // Cargar bajo demanda desde Supabase si la fecha seleccionada existe en BD pero aún no está en transmittedAssignments
+  // (No dejar que un snapshot antiguo en savedHistoryList bloquee la carga desde planning_assignments)
+  const hasLiveAssignmentsForDate = Boolean(
+    transmittedAssignments &&
+    transmittedAssignments[selectedDate] &&
+    transmittedAssignments[selectedDate].length > 0
+  );
+
   useEffect(() => {
-    if (!selectedDate || activeRecords.length > 0) return;
+    if (!selectedDate || hasLiveAssignmentsForDate) return;
+    if (loadedDriveDates && loadedDriveDates[selectedDate]) return;
     if (!availableDbDates || !availableDbDates.includes(selectedDate)) return;
     if (!loadAssignmentDateFromDb) return;
+    if (fetchedDbDatesRef.current.has(selectedDate)) return;
 
+    fetchedDbDatesRef.current.add(selectedDate);
     let cancelled = false;
     setIsLoadingSelectedDate(true);
     loadAssignmentDateFromDb(selectedDate).finally(() => {
       if (!cancelled) setIsLoadingSelectedDate(false);
     });
     return () => { cancelled = true; };
-  }, [selectedDate, activeRecords.length, availableDbDates, loadAssignmentDateFromDb]);
+  }, [selectedDate, hasLiveAssignmentsForDate, loadedDriveDates, availableDbDates, loadAssignmentDateFromDb]);
 
   // Listas de opciones para los multi-filtros
   const conductoresList = useMemo(() => {
@@ -358,7 +376,7 @@ export default function HistoricalAssignment() {
         const matchAux = (r.aux1_name || '').toLowerCase().includes(lower) || (r.aux2_name || '').toLowerCase().includes(lower);
         const matchCam = (r.camion || '').toLowerCase().includes(lower);
         const matchRuta = String(r.ruta || '').includes(lower);
-        const matchCliente = (r.cliente || '').toLowerCase().includes(lower);
+        const matchCliente = (r.cliente || '').toLowerCase().includes(lower) || getDisponibilizacionCliente(r).toLowerCase().includes(lower);
         if (!matchCond && !matchAux && !matchCam && !matchRuta && !matchCliente) return false;
       }
       return true;
@@ -458,7 +476,7 @@ export default function HistoricalAssignment() {
               'Fecha': r.fecha,
               'N° Vuelta': r.n_vuelta ? `Vuelta ${r.n_vuelta}` : 'Sin Vuelta',
               'N° Ruta': r.ruta,
-              'Cliente': r.cliente,
+              'Cliente': getDisponibilizacionCliente(r) || r.cliente,
               'Conductor': r.conductor_name || 'Sin asignar',
               'RUT Conductor': r.conductor_rut || '',
               'Auxiliar 1': r.aux1_name || '',
@@ -486,7 +504,7 @@ export default function HistoricalAssignment() {
             'Fecha': r.fecha,
             'N° Vuelta': r.n_vuelta ? `Vuelta ${r.n_vuelta}` : 'Sin Vuelta',
             'N° Ruta': r.ruta,
-            'Cliente': r.cliente,
+            'Cliente': getDisponibilizacionCliente(r) || r.cliente,
             'Conductor': r.conductor_name || 'Sin asignar',
             'RUT Conductor': r.conductor_rut || '',
             'Auxiliar 1': r.aux1_name || '',
@@ -539,7 +557,7 @@ export default function HistoricalAssignment() {
           'Rampla': r.rampla || '-',
           'N° Vuelta': r.n_vuelta ? `Vuelta ${r.n_vuelta}` : 'Vuelta 1',
           'N° Ruta': r.ruta,
-          'Cliente': r.cliente || '-',
+          'Cliente': getDisponibilizacionCliente(r) || r.cliente || '-',
           'Locales': parseInt(r.locales, 10) || 0,
           'm³': parseFloat(r.m3) || 0,
           'Peso (kg)': parseFloat(r.peso) || 0,
@@ -849,8 +867,8 @@ export default function HistoricalAssignment() {
                       </td>
 
                       {/* Cliente */}
-                      <td className="px-3 py-2 font-medium text-slate-800 max-w-[180px] truncate" title={getBriefingOperation(r) || r.cliente}>
-                        {getBriefingOperation(r) || r.cliente}
+                      <td className="px-3 py-2 font-medium text-slate-800 max-w-[180px] truncate" title={getDisponibilizacionCliente(r)}>
+                        {getDisponibilizacionCliente(r)}
                       </td>
 
                       {/* Locales */}

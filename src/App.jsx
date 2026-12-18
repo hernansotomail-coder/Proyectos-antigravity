@@ -24,10 +24,12 @@ const ManualDeUso = lazy(() => import('./components/ManualDeUso'));
 const EstatusDiario = lazy(() => import('./components/EstatusDiario'));
 const Indicadores = lazy(() => import('./components/Indicadores'));
 const PortalConductoresMobile = lazy(() => import('./components/PortalConductoresMobile'));
+const MantenedorRutas = lazy(() => import('./components/MantenedorRutas'));
 
 import { usePlanningStore } from './store/planningStore';
 import { useFleetStore } from './store/fleetStore';
 import { useStaffStore } from './store/staffStore';
+import { useRouteRangesStore } from './store/routeRangesStore';
 import { supabase } from './lib/supabase';
 
 const PageLoader = () => (
@@ -58,6 +60,7 @@ function App() {
     initPlanningFromDb?.();
     useFleetStore.getState().fetchFleet?.();
     useStaffStore.getState().fetchStaff?.();
+    useRouteRangesStore.getState().fetchRouteRanges?.();
 
     // 2. Auto-detección de nueva versión desplegada en producción (recarga automática sin requerir Ctrl+F5)
     const checkAppVersionUpdate = async () => {
@@ -109,6 +112,10 @@ function App() {
             staffTimer = setTimeout(() => {
               useStaffStore.getState().fetchStaff?.();
             }, 600);
+            return;
+          }
+          if (changedFecha === '__route_ranges_config__') {
+            useRouteRangesStore.getState().fetchRouteRanges?.();
             return;
           }
           // Claves gestionadas por otros módulos/canales o bajo demanda: evitar recargar todo planning
@@ -197,6 +204,7 @@ function App() {
             <Route path="historical-assignment" element={<Login><HistoricalAssignment /></Login>} />
             <Route path="route-dispatch" element={<Login><RouteDispatch /></Login>} />
             <Route path="route-dispatch-external" element={<Login><RouteDispatch onlyExternal={true} /></Login>} />
+            <Route path="route-maintainer" element={<Login><MantenedorRutas /></Login>} />
             <Route path="fleet-dashboard" element={<Login><FleetDashboard /></Login>} />
             <Route path="fleet-spid" element={<Login><FleetDashboard isSpidOnly={true} /></Login>} />
             <Route path="wash-certification" element={<Login><WashCertification /></Login>} />

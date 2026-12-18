@@ -9,10 +9,13 @@ import {
   isAramarkFixedRoute, 
   isRedespachoCopecRoute,
   isGrupoCopecRoute,
+  isOxxoHieloRoute,
+  findCustomRouteRangeRule,
   resolveOperationByTransportistaAndOwner, 
   PETROLERAS_TRANSPORTISTAS 
 } from '../data/operacionesMaster';
 import { useStaffStore, isStaffExternal } from './staffStore';
+import { scheduleDriveBackupForDate } from '../lib/googleDriveArchive';
 
 // Cache invalidation version for cross-computer synchronization
 const CURRENT_STORAGE_VERSION = 'v2026_11_18_prod_sync_v13';
@@ -282,6 +285,9 @@ const DEFAULT_SAMPLE_ASSIGNMENTS = {
 
 export const ensureRowTransportista = (row) => {
   if (!row) return 'T300';
+  const customRule = findCustomRouteRangeRule(row.ruta);
+  if (customRule && customRule.transportista) return customRule.transportista;
+  if (isOxxoHieloRoute(row.ruta)) return 'T306';
   // 1. Extraer códigos Txxx reales desde las paradas de la ruta (preserva multi-transportista ej: T300, T307)
   if (row.paradas && Array.isArray(row.paradas) && row.paradas.length > 0) {
     const pCodes = [];
@@ -496,6 +502,11 @@ export const persistAssignmentsToDb = async (fecha, assignments, silent = false)
 
     // Actualizar en segundo plano el resumen de Rutas No Cubiertas en __estatus_diario__
     syncDispMetricsToEstatusDiario(cleanFecha, sanitized);
+
+    // Respaldar automáticamente Disponibilización en Google Drive (diferido y combinado con otros datos del día)
+    if (Array.isArray(sanitized) && sanitized.length > 0) {
+      scheduleDriveBackupForDate(cleanFecha, { assignments: sanitized });
+    }
 
     return true;
   } catch (e) {
@@ -723,6 +734,12 @@ export const fetchPlanningStateFromDb = async () => {
 
     const neededInternalKeys = new Set(['__ruteo_overrides__', '__transformed_routes__']);
     const internalKeys = allKeys.filter(k => neededInternalKeys.has(k));
+    const availableDateKeys = Array.from(new Set(
+      allKeys
+        .filter(k => !k.startsWith('__') && k !== 'Sin Fecha')
+        .map(k => normalizeDate(k) || k)
+    )).sort((a, b) => parseDmyTimestamp(b) - parseDmyTimestamp(a));
+
     const recentDateKeys = allKeys
       .filter(k => !k.startsWith('__') && k !== 'Sin Fecha')
       .sort((a, b) => parseDmyTimestamp(b) - parseDmyTimestamp(a))
@@ -778,6 +795,7 @@ export const fetchPlanningStateFromDb = async () => {
 
       return {
         assignmentsMap,
+        availableDateKeys,
         ruteoOverridesFromDb,
         historyListFromDb,
         changeHistoryListFromDb,
@@ -1401,17 +1419,27 @@ export const usePlanningStore = create((set, get) => ({
         const resolvedDenom = masterOp?.denominacion || g.nombreRuta;
 
         // Preservar todos los transportistas presentes en el archivo de asignación diaria (ej: T300, T302, T312)
-        const resolvedTransp = transArray.length > 0
-          ? transArray.join(', ')
-          : (masterOp?.transportista || 'Sin Transportista');
+        // Para reglas del Mantenedor de rutas o 4840-4845 (Oxxo hielo), aplicar transportista y operación configurados
+        const customRangeRule = findCustomRouteRangeRule(g.ruta);
+        const resolvedTransp = customRangeRule?.transportista
+          ? customRangeRule.transportista
+          : isOxxoHieloRoute(g.ruta)
+          ? 'T306'
+          : (transArray.length > 0
+            ? transArray.join(', ')
+            : (masterOp?.transportista || 'Sin Transportista'));
 
         let resolvedOp = '';
-        if (isAramarkFixedRoute(g.ruta)) {
+        if (customRangeRule?.operacion) {
+          resolvedOp = customRangeRule.operacion;
+        } else if (isAramarkFixedRoute(g.ruta)) {
           resolvedOp = 'Centralizado';
         } else if (isRedespachoCopecRoute(g.ruta)) {
           resolvedOp = 'REDESPACHO';
         } else if (isGrupoCopecRoute(g.ruta)) {
           resolvedOp = 'Grupo copec';
+        } else if (isOxxoHieloRoute(g.ruta)) {
+          resolvedOp = 'Oxxo';
         } else if (
           ownersArray.includes('C31274') &&
           transArray.every(t => t === 'T313' || t === 'T604')
@@ -1793,6 +1821,8 @@ export const usePlanningStore = create((set, get) => ({
   },
 
   // Inicializar y sincronizar asignaciones, ruteo overrides e histórico desde Supabase (Lectura pura sin escrituras automáticas)
+  availableDbDates: [],
+
   initPlanningFromDb: async () => {
     try {
       const currentSync = get().cloudSyncStatus;
@@ -1807,6 +1837,7 @@ export const usePlanningStore = create((set, get) => ({
 
       const { 
         assignmentsMap, 
+        availableDateKeys,
         ruteoOverridesFromDb, 
         historyListFromDb, 
         changeHistoryListFromDb,
@@ -1944,6 +1975,7 @@ export const usePlanningStore = create((set, get) => ({
           selectedRuteoDate: (state.selectedRuteoDate && state.selectedRuteoDate !== '14-10-2026' && mergedSaved[state.selectedRuteoDate])
             ? state.selectedRuteoDate
             : mostRecentRuteoDate,
+          availableDbDates: Array.from(new Set([...(availableDateKeys || []), ...allDispDates])),
           cloudSyncStatus: 'synced',
           lastCloudSync: new Date().toISOString()
         };
@@ -1966,6 +1998,56 @@ export const usePlanningStore = create((set, get) => ({
       }
     } catch (e) {
       console.warn('Error en loadHistoricalSnapshots:', e);
+    }
+  },
+
+  // Carga bajo demanda de una fecha específica desde Supabase (para fechas más allá de las 12 iniciales)
+  loadAssignmentDateFromDb: async (fechaDmy) => {
+    const cleanFecha = normalizeDate(fechaDmy) || fechaDmy;
+    if (!cleanFecha || cleanFecha.startsWith('__') || cleanFecha === 'Sin Fecha') return [];
+    const parts = String(cleanFecha).split('-');
+    const candidateKeys = Array.from(new Set([
+      cleanFecha,
+      cleanFecha.replace(/-/g, '/'),
+      ...(parts.length === 3 && parts[2].length === 4 ? [`${parts[2]}-${parts[1]}-${parts[0]}`] : [])
+    ]));
+    try {
+      const { data, error } = await withTimeout(
+        supabase
+          .from('planning_assignments')
+          .select('fecha, assignments')
+          .in('fecha', candidateKeys)
+          .limit(1),
+        20000
+      );
+      if (error) {
+        console.warn(`Error cargando fecha ${cleanFecha} desde Supabase:`, error);
+        return [];
+      }
+      const rawRows = data?.[0]?.assignments;
+      if (!Array.isArray(rawRows) || rawRows.length === 0) return [];
+
+      const healedRows = rawRows.map(r => ({
+        ...r,
+        fecha: cleanFecha,
+        transportista: ensureRowTransportista(r),
+        paradas: healParadasWithPreloaded(r.ruta, r.paradas, cleanFecha)
+      }));
+
+      set((state) => ({
+        transmittedAssignments: {
+          ...(state.transmittedAssignments || {}),
+          [cleanFecha]: healedRows
+        },
+        savedRuteoByDate: {
+          ...(state.savedRuteoByDate || {}),
+          [cleanFecha]: healedRows
+        }
+      }));
+      return healedRows;
+    } catch (e) {
+      console.warn(`Excepción cargando fecha ${cleanFecha} desde Supabase:`, e);
+      return [];
     }
   },
 

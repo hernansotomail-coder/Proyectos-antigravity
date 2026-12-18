@@ -19,6 +19,8 @@ import {
   isAramarkFixedRoute,
   isRedespachoCopecRoute,
   isGrupoCopecRoute,
+  isOxxoHieloRoute,
+  findCustomRouteRangeRule,
   resolveOperationByTransportistaAndOwner,
   PETROLERAS_TRANSPORTISTAS,
   PETROLERAS_SUBCATEGORIES,
@@ -75,6 +77,12 @@ export const getBriefingOperation = (route) => {
   const rawOp = String(route.operacion || '').trim();
   const rawOwner = String(route.owner || '').trim().toUpperCase();
   const rawTransp = String(route.codigo_transportista || route.transportista || '').trim().toUpperCase();
+
+  // 0. Reglas personalizadas activas del Mantenedor de rutas
+  const customRule = findCustomRouteRangeRule(rawRuta);
+  if (customRule && customRule.operacion) {
+    return canonicalizeOperation(customRule.operacion);
+  }
 
   // 1. Aramark tiene ruta fija 8360 y 1962 -> se considera como Centralizado en Briefing
   if (isAramarkFixedRoute(rawRuta) || rawTransp === 'T503') {
@@ -135,6 +143,11 @@ export const getBriefingOperation = (route) => {
     )
   ) {
     return 'Grupo copec';
+  }
+
+  // 4d. Oxxo hielo (rutas 4840 a 4845) -> Oxxo en Briefing
+  if (isOxxoHieloRoute(rawRuta)) {
+    return 'Oxxo';
   }
 
   // 5. Petroleras: considera T300, T302 y T312
@@ -225,6 +238,12 @@ export const classifyParadaForBriefing = (parada, parentRoute = {}) => {
   const pTransp = String(parada?.transportista || '').trim().toUpperCase();
   const pOwner = String(parada?.owner || parentRoute?.owner || '').trim().toUpperCase();
 
+  // 0. Reglas personalizadas activas del Mantenedor de rutas
+  const customRule = findCustomRouteRangeRule(rawRuta);
+  if (customRule && customRule.operacion) {
+    return { operacion: canonicalizeOperation(customRule.operacion), subCatCode: null };
+  }
+
   // 1. Aramark rutas fijas 8360 y 1962 o T503 -> Centralizado
   if (isAramarkFixedRoute(rawRuta) || pTransp === 'T503') {
     return { operacion: 'Centralizado', subCatCode: null };
@@ -258,6 +277,11 @@ export const classifyParadaForBriefing = (parada, parentRoute = {}) => {
     parentDenom.includes('GRUPO COPEC')
   ) {
     return { operacion: 'Grupo copec', subCatCode: null };
+  }
+
+  // 1f. Oxxo hielo (rutas 4840 a 4845) -> Oxxo en Briefing
+  if (isOxxoHieloRoute(rawRuta)) {
+    return { operacion: 'Oxxo', subCatCode: null };
   }
 
   // 2. Juan Valdez: Owner C31274 (reparto T313 o centralizado T604) o T313 directo

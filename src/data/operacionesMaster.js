@@ -5192,6 +5192,36 @@ export const ROUTE_OPERATIONS_MAP = {
     "operacion": "Oxxo",
     "transportista": "T306"
   },
+  "4841": {
+    "ruta": "4841",
+    "denominacion": "OXXO 41",
+    "operacion": "Oxxo",
+    "transportista": "T306"
+  },
+  "4842": {
+    "ruta": "4842",
+    "denominacion": "OXXO 42",
+    "operacion": "Oxxo",
+    "transportista": "T306"
+  },
+  "4843": {
+    "ruta": "4843",
+    "denominacion": "OXXO 43",
+    "operacion": "Oxxo",
+    "transportista": "T306"
+  },
+  "4844": {
+    "ruta": "4844",
+    "denominacion": "OXXO 44",
+    "operacion": "Oxxo",
+    "transportista": "T306"
+  },
+  "4845": {
+    "ruta": "4845",
+    "denominacion": "OXXO 45",
+    "operacion": "Oxxo",
+    "transportista": "T306"
+  },
   "4861": {
     "ruta": "4861",
     "denominacion": "REDESPACHO OXXO 01",
@@ -8798,6 +8828,79 @@ export function isGrupoCopecRoute(ruta) {
   return isGrupoCopecFirstRoute(ruta) || isGrupoCopecSecondRoute(ruta);
 }
 
+// Rutas 4840 a 4845 -> Oxxo (T306), en Disponibilización aparecen como "Oxxo hielo"
+export function isOxxoHieloRoute(ruta) {
+  if (!ruta) return false;
+  const clean = String(ruta).trim().replace(/^0+/, '');
+  const base = clean.split(/[-_]/)[0];
+  const match = base.match(/^\d+/);
+  if (!match) return false;
+  const num = parseInt(match[0], 10);
+  return !isNaN(num) && num >= 4840 && num <= 4845;
+}
+
+// Registro dinámico en memoria de rangos de rutas configurados desde "Mantenedor de rutas"
+export const ROUTE_RANGES_STORAGE_KEY = 'keylogistics_route_ranges_config';
+
+function loadInitialCustomRouteRanges() {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(ROUTE_RANGES_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    }
+  } catch (e) {}
+  return [];
+}
+
+let CUSTOM_ROUTE_RANGES = loadInitialCustomRouteRanges();
+
+export function getCustomRouteRanges() {
+  return CUSTOM_ROUTE_RANGES;
+}
+
+export function setCustomRouteRanges(rules) {
+  CUSTOM_ROUTE_RANGES = Array.isArray(rules) ? rules : [];
+}
+
+// Busca si una ruta coincide con algún rango personalizado activo del Mantenedor de rutas
+export function findCustomRouteRangeRule(ruta) {
+  if (!ruta || !Array.isArray(CUSTOM_ROUTE_RANGES) || CUSTOM_ROUTE_RANGES.length === 0) return null;
+  const clean = String(ruta).trim().replace(/^0+/, '');
+  const base = clean.split(/[-_]/)[0];
+  const match = base.match(/^\d+/);
+  if (!match) return null;
+  const num = parseInt(match[0], 10);
+  if (isNaN(num)) return null;
+
+  for (let i = 0; i < CUSTOM_ROUTE_RANGES.length; i++) {
+    const rule = CUSTOM_ROUTE_RANGES[i];
+    if (!rule || rule.activo === false) continue;
+    const desde = parseInt(rule.rutaDesde, 10);
+    const hasta = parseInt(rule.rutaHasta, 10);
+    if (!isNaN(desde) && !isNaN(hasta) && num >= desde && num <= hasta) {
+      return rule;
+    }
+  }
+  return null;
+}
+
+// Resuelve el nombre de Cliente a mostrar en Disponibilización / Histórico de Disponibilización
+export function getDisponibilizacionClienteName(route, fallbackOp = '') {
+  const customRule = findCustomRouteRangeRule(route?.ruta);
+  if (customRule) {
+    const dispName = String(customRule.nombreDisponibilizacion || '').trim();
+    if (dispName) return dispName;
+    if (customRule.operacion) return customRule.operacion;
+  }
+  if (isOxxoHieloRoute(route?.ruta)) {
+    return 'Oxxo hielo';
+  }
+  return fallbackOp || route?.cliente || '';
+}
+
 // Resuelve la Operación oficial a partir de código de transportista, owner y ruta
 export function resolveOperationByTransportistaAndOwner({ transportista = '', owner = '', ruta = '', fallbackName = '', destino = '' }) {
   const cleanTransp = String(transportista || '').trim().toUpperCase();
@@ -8806,6 +8909,12 @@ export function resolveOperationByTransportistaAndOwner({ transportista = '', ow
   const baseRuta = cleanRuta.replace(/^0+/, '').split(/[-_]/)[0];
   const upperFallback = String(fallbackName || '').trim().toUpperCase();
   const upperDestino = String(destino || '').trim().toUpperCase();
+
+  // -1. Reglas personalizadas activas del Mantenedor de rutas
+  const customRule = findCustomRouteRangeRule(cleanRuta);
+  if (customRule && customRule.operacion) {
+    return customRule.operacion;
+  }
 
   // 0. Si el destino explícitamente corresponde a Streat Burger (aunque venga con T313/C31274 por error de origen)
   if (upperDestino.includes('STREAT')) {
@@ -8844,6 +8953,11 @@ export function resolveOperationByTransportistaAndOwner({ transportista = '', ow
   // 2c. Grupo copec: rutas 3800 a 3870 y 8200 a 8210 -> Grupo copec
   if (isGrupoCopecRoute(cleanRuta) || upperFallback.includes('GRUPO COPEC')) {
     return 'Grupo copec';
+  }
+
+  // 2d. Oxxo hielo: rutas 4840 a 4845 -> Oxxo (T306)
+  if (isOxxoHieloRoute(cleanRuta)) {
+    return 'Oxxo';
   }
 
   // 3. Petroleras: T300, T302, T312
@@ -9192,6 +9306,20 @@ export function findOperationForRoute(routeCode) {
   const match = clean.match(/^\d+/);
   const key = match ? match[0] : clean;
 
+  // Reglas personalizadas activas del Mantenedor de rutas
+  const customRule = findCustomRouteRangeRule(key);
+  if (customRule) {
+    const transpInfo = TRANSPORTISTA_MASTER_INFO[customRule.transportista];
+    const resolvedOp = customRule.operacion || transpInfo?.operacion || '';
+    const prefix = String(customRule.denominacionPrefix || resolvedOp || 'RUTA').trim().toUpperCase();
+    return {
+      ruta: key,
+      denominacion: `${prefix} ${key}`,
+      operacion: resolvedOp,
+      transportista: customRule.transportista || ''
+    };
+  }
+
   // Aramark rutas fijas 8360 y 1962 -> Centralizado
   if (key === '8360' || key === '1962') {
     return {
@@ -9253,6 +9381,16 @@ export function findOperationForRoute(routeCode) {
     };
   }
 
+  // Rutas 4840 a 4845 -> Oxxo (T306)
+  if (isOxxoHieloRoute(key)) {
+    return {
+      ruta: String(num),
+      denominacion: ROUTE_OPERATIONS_MAP[key]?.denominacion || `OXXO ${String(num - 4800).padStart(2, '0')}`,
+      operacion: 'Oxxo',
+      transportista: 'T306'
+    };
+  }
+
   const entry = ROUTE_OPERATIONS_MAP[key] || ROUTE_OPERATIONS_MAP[clean] || null;
   if (entry && entry.transportista === 'T311') {
     return {
@@ -9265,6 +9403,10 @@ export function findOperationForRoute(routeCode) {
 
 // Helper para obtener el nombre oficial de la Operación (o fallback a cliente existente)
 export function getOperacionName(routeCode, fallbackClient = '', transportista = '', owner = '') {
+  const customRule = findCustomRouteRangeRule(routeCode);
+  if (customRule && customRule.operacion) {
+    return canonicalizeOperation(customRule.operacion);
+  }
   if (isAramarkFixedRoute(routeCode)) {
     return 'Centralizado';
   }
@@ -9273,6 +9415,9 @@ export function getOperacionName(routeCode, fallbackClient = '', transportista =
   }
   if (isGrupoCopecRoute(routeCode)) {
     return 'Grupo copec';
+  }
+  if (isOxxoHieloRoute(routeCode)) {
+    return 'Oxxo';
   }
   const byTransp = resolveOperationByTransportistaAndOwner({
     transportista,
@@ -9316,6 +9461,13 @@ export function getAllOperationsForRoute(r) {
 
   const rawRuta = String(r.ruta || '').trim();
 
+  // -1. Reglas personalizadas activas del Mantenedor de rutas
+  const customRule = findCustomRouteRangeRule(rawRuta);
+  if (customRule && customRule.operacion) {
+    ops.add(canonicalizeOperation(customRule.operacion));
+    return Array.from(ops);
+  }
+
   // 0. Aramark rutas fijas 8360 y 1962 -> Centralizado
   if (isAramarkFixedRoute(rawRuta)) {
     ops.add('Centralizado');
@@ -9338,6 +9490,12 @@ export function getAllOperationsForRoute(r) {
   // 1c. Rutas 2901 a 2930 siempre "REDESPACHO"
   if (isRedespachoCopecRoute(rawRuta)) {
     ops.add('REDESPACHO');
+    return Array.from(ops);
+  }
+
+  // 1c2. Rutas 4840 a 4845 siempre "Oxxo"
+  if (isOxxoHieloRoute(rawRuta)) {
+    ops.add('Oxxo');
     return Array.from(ops);
   }
 

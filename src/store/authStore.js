@@ -58,6 +58,9 @@ export const canUserViewMenu = (user, menuKey) => {
   if (menuKey === 'route-dispatch-external' && userMenus && userMenus['route-dispatch'] !== undefined) {
     return !!userMenus['route-dispatch'].view;
   }
+  if (menuKey === 'route-maintainer' && userMenus && userMenus['ruteo'] !== undefined) {
+    return !!userMenus['ruteo'].view;
+  }
 
   try {
     const saved = localStorage.getItem('keylogistics_user_permissions');
@@ -107,6 +110,9 @@ export const canUserEditMenu = (user, menuKey) => {
   }
   if (menuKey === 'route-dispatch-external' && userMenus && userMenus['route-dispatch'] !== undefined) {
     return !!userMenus['route-dispatch'].edit;
+  }
+  if (menuKey === 'route-maintainer' && userMenus && userMenus['ruteo'] !== undefined) {
+    return !!userMenus['ruteo'].edit;
   }
 
   try {

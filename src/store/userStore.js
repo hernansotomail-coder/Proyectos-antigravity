@@ -12,6 +12,7 @@ export const APP_MODULES = [
       { key: 'change-history', label: 'Histórico de cambios', path: '/change-history' },
       { key: 'briefing', label: 'Briefing', path: '/briefing' },
       { key: 'route-dispatch-external', label: 'Envío de rutas externos', path: '/route-dispatch-external' },
+      { key: 'route-maintainer', label: 'Mantenedor de rutas', path: '/route-maintainer' },
     ]
   },
   {

@@ -77,6 +77,7 @@ export default function Layout() {
     { key: 'change-history', name: 'Histórico de cambios', path: '/change-history', icon: History },
     { key: 'briefing', name: 'Briefing', path: '/briefing', icon: FileText },
     { key: 'route-dispatch-external', name: 'Envío de rutas externos', path: '/route-dispatch-external', icon: Send },
+    { key: 'route-maintainer', name: 'Mantenedor de rutas', path: '/route-maintainer', icon: Wrench },
   ];
 
   // 2. Menú Transporte (Operacional)
