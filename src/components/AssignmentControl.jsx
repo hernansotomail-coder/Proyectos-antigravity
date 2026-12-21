@@ -1613,6 +1613,14 @@ export default function AssignmentControl() {
           onClick: () => navigate('/change-history')
         }
       });
+    } else {
+      toast.warning('Servidor sin conexión: descarga el respaldo JSON para cargarlo en Ruteo, Envío o Histórico.', {
+        duration: 8000,
+        action: {
+          label: 'Descargar JSON',
+          onClick: () => handleExportBackup()
+        }
+      });
     }
   };
 

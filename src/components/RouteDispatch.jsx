@@ -18,6 +18,7 @@ import { resolveBodegasForRoutes, resolveClienteForStop, isFiveDigitRoute, getAl
 import { getHtml2Canvas } from '../lib/html2canvasWrapper';
 import { Button } from './ui/Button';
 import DriveTimeMachineButton from './DriveTimeMachineButton';
+import ImportJsonBackupButton from './ImportJsonBackupButton';
 
 // Persistencia local para teléfonos de conductores (para compatibilidad de envíos por WhatsApp Personal)
 const loadPersistedPhones = () => {
@@ -1698,6 +1699,13 @@ export default function RouteDispatch({ onlyExternal = false }) {
             currentMenu={onlyExternal ? 'Envío de Rutas Externos' : 'Envío de Rutas'}
             activeDate={selectedDate}
             onSelectDate={(loadedFecha) => setSelectedDate(loadedFecha)}
+          />
+
+          {/* Botón Importar JSON de respaldo desde Disponibilización */}
+          <ImportJsonBackupButton
+            onImported={({ targetDate }) => {
+              if (targetDate) setSelectedDate(targetDate);
+            }}
           />
 
           {onlyExternal ? (

@@ -1147,6 +1147,22 @@ export const persistRuteoOverrides = (data) => {
   }
 };
 
+const loadPersistedPendingSyncDates = () => {
+  try {
+    const saved = localStorage.getItem('keylogistics_pending_sync_dates_v1');
+    const parsed = saved ? JSON.parse(saved) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+};
+
+const persistPendingSyncDates = (dates) => {
+  try {
+    localStorage.setItem('keylogistics_pending_sync_dates_v1', JSON.stringify(dates || []));
+  } catch (e) {}
+};
+
 const createInitialTransformedRoutes = () => {
   if (PRELOADED_EXCEL_ROUTES && PRELOADED_EXCEL_ROUTES.length > 0) {
     return PRELOADED_EXCEL_ROUTES;
@@ -1273,6 +1289,7 @@ export const usePlanningStore = create((set, get) => ({
 
   // Estado de sincronización en la nube (multi-computador)
   cloudSyncStatus: 'idle', // 'idle' | 'synced' | 'syncing' | 'offline' | 'error'
+  pendingSyncDates: loadPersistedPendingSyncDates(),
   lastCloudSync: null,
 
   // Set Raw Rows imported from Excel Sheet1
@@ -2147,23 +2164,39 @@ export const usePlanningStore = create((set, get) => ({
     return JSON.stringify(data, null, 2);
   },
 
-  // Importar asignaciones desde JSON generado en otro computador
+  // Importar asignaciones desde JSON generado en otro computador (o como respaldo ante caída del servidor)
   importPlanningStateFromJson: async (jsonString) => {
     try {
       if (!jsonString) return false;
       const data = typeof jsonString === 'string' ? JSON.parse(jsonString) : jsonString;
-      if (!data.transmittedAssignments || typeof data.transmittedAssignments !== 'object') {
+
+      const importedTransmitted = (data.transmittedAssignments && typeof data.transmittedAssignments === 'object')
+        ? data.transmittedAssignments
+        : (data.savedRuteoByDate && typeof data.savedRuteoByDate === 'object' ? data.savedRuteoByDate : null);
+
+      if (!importedTransmitted || Object.keys(importedTransmitted).length === 0) {
         toast.error('El archivo JSON no contiene asignaciones válidas.');
         return false;
       }
 
       const currentState = get();
+      const importDates = Object.keys(importedTransmitted);
+
       const mergedTransmitted = {
         ...(currentState.transmittedAssignments || {}),
-        ...data.transmittedAssignments
+        ...importedTransmitted
       };
+
+      const fallbackBaseline = {};
+      importDates.forEach(d => {
+        if (!data.savedRuteoBaseline?.[d] && importedTransmitted[d]) {
+          fallbackBaseline[d] = JSON.parse(JSON.stringify(importedTransmitted[d]));
+        }
+      });
+
       const mergedBaseline = {
         ...(currentState.savedRuteoBaseline || {}),
+        ...fallbackBaseline,
         ...(data.savedRuteoBaseline || {})
       };
       const mergedSavedRuteo = {
@@ -2174,32 +2207,73 @@ export const usePlanningStore = create((set, get) => ({
         ...(currentState.ruteoOverrides || {}),
         ...(data.ruteoOverrides || {})
       };
+      const mergedTransformed = Array.isArray(data.transformedRoutes) && data.transformedRoutes.length > 0
+        ? data.transformedRoutes
+        : currentState.transformedRoutes;
+
+      // Sincronizar savedHistoryList y savedRuteoByDate para cada fecha importada
+      // (Esto asegura que Ruteo, Envío de Rutas, Envío de Rutas Externos e Histórico de Disponibilización vean los datos al instante)
+      let workingState = {
+        ...currentState,
+        transmittedAssignments: mergedTransmitted,
+        savedRuteoBaseline: mergedBaseline,
+        savedRuteoByDate: mergedSavedRuteo,
+        ruteoOverrides: mergedOverrides
+      };
+
+      if (Array.isArray(data.savedHistoryList) && data.savedHistoryList.length > 0) {
+        const existingByFecha = new Map((workingState.savedHistoryList || []).map(h => [h.fecha, h]));
+        data.savedHistoryList.forEach(h => {
+          if (h?.fecha && (!existingByFecha.has(h.fecha) || importDates.includes(h.fecha))) {
+            existingByFecha.set(h.fecha, h);
+          }
+        });
+        workingState.savedHistoryList = Array.from(existingByFecha.values());
+      }
+
+      let latestSynced = {
+        savedRuteoByDate: mergedSavedRuteo,
+        savedHistoryList: workingState.savedHistoryList || []
+      };
+      importDates.forEach(d => {
+        const rowsForDate = mergedTransmitted[d] || [];
+        if (rowsForDate.length > 0) {
+          latestSynced = syncHistoryAndSavedForDate({ ...workingState, ...latestSynced }, d, rowsForDate);
+        }
+      });
 
       persistAssignments(mergedTransmitted);
       persistSavedBaseline(mergedBaseline);
-      persistSavedRuteo(mergedSavedRuteo);
       if (data.ruteoOverrides) {
         try { localStorage.setItem('keylogistics_ruteo_overrides_v1', JSON.stringify(mergedOverrides)); } catch (e) {}
       }
 
-      const importDates = Object.keys(data.transmittedAssignments);
-      const targetDate = data.target_date || importDates[0] || currentState.selectedDisponibilizarDate;
+      const targetDate = (data.target_date && importedTransmitted[data.target_date])
+        ? data.target_date
+        : (importDates[0] || currentState.selectedDisponibilizarDate);
 
       set({
         transmittedAssignments: mergedTransmitted,
         savedRuteoBaseline: mergedBaseline,
-        savedRuteoByDate: mergedSavedRuteo,
+        savedRuteoByDate: latestSynced.savedRuteoByDate,
+        savedHistoryList: latestSynced.savedHistoryList,
         ruteoOverrides: mergedOverrides,
-        selectedDisponibilizarDate: targetDate
+        transformedRoutes: mergedTransformed,
+        selectedDisponibilizarDate: targetDate,
+        selectedRuteoDate: targetDate
       });
 
-      // Intentar subir a Supabase en segundo plano
-      Promise.all(importDates.map(d => persistAssignmentsToDb(d, data.transmittedAssignments[d], true)))
+      // Intentar subir a Supabase en segundo plano (sin bloquear si el servidor está caído)
+      Promise.all([
+        ...importDates.map(d => persistAssignmentsToDb(d, mergedTransmitted[d], true)),
+        data.ruteoOverrides ? persistRuteoOverridesToDb(mergedOverrides) : Promise.resolve(true),
+        latestSynced.savedHistoryList ? persistHistoryToDb(latestSynced.savedHistoryList) : Promise.resolve(true)
+      ])
         .then(() => console.log('[Import] Asignaciones subidas a Supabase'))
         .catch(() => {});
 
-      toast.success(`¡Asignaciones importadas correctamente! Se cargaron ${importDates.length} fecha(s).`);
-      return true;
+      toast.success(`¡Respaldo JSON importado correctamente! Fecha(s): ${importDates.join(', ')}`);
+      return { ok: true, targetDate, importDates };
     } catch (err) {
       console.error('Error importando JSON:', err);
       toast.error('Error al procesar el archivo JSON: ' + (err.message || 'Formato inválido'));
@@ -2781,10 +2855,17 @@ export const usePlanningStore = create((set, get) => ({
       selectedRuteoDate: fecha
     });
 
+    const currentPending = get().pendingSyncDates || [];
+    const nextPending = dbOk
+      ? currentPending.filter(d => d !== fecha)
+      : (currentPending.includes(fecha) ? currentPending : [...currentPending, fecha]);
+    persistPendingSyncDates(nextPending);
+    set({ pendingSyncDates: nextPending });
+
     if (dbOk) {
       toast.success(`¡Disponibilización del ${fecha} guardada y sincronizada en el servidor!`);
     } else {
-      toast.warning(`Disponibilización guardada localmente. Hubo un error de conexión con la nube. Usa "Sincronizar Nube" para reintentar.`);
+      toast.warning(`Disponibilización guardada localmente. Sin conexión al servidor; se reintentará automáticamente o usa "Exportar" JSON.`);
     }
     return dbOk;
   },
@@ -2801,12 +2882,47 @@ export const usePlanningStore = create((set, get) => ({
     const ok = await persistAssignmentsToDb(fecha, rows);
     if (ruteoOverrides) await persistRuteoOverridesToDb(ruteoOverrides);
     if (savedHistoryList) await persistHistoryToDb(savedHistoryList);
+    const currentPending = get().pendingSyncDates || [];
+    const nextPending = ok
+      ? currentPending.filter(d => d !== fecha)
+      : (currentPending.includes(fecha) ? currentPending : [...currentPending, fecha]);
+    persistPendingSyncDates(nextPending);
+    set({ pendingSyncDates: nextPending });
     if (ok) {
       toast.success(`¡Fecha ${fecha} sincronizada exitosamente con la nube! Tus colegas ya la ven reflejada.`, { id: 'cloud-sync' });
     } else {
       toast.error(`Error al sincronizar con la nube. Comprueba tu conexión a internet o intenta nuevamente.`, { id: 'cloud-sync' });
     }
     return ok;
+  },
+
+  // Reintento automático de fechas pendientes cuando vuelve la conexión al servidor
+  retryPendingSync: async () => {
+    const pending = get().pendingSyncDates || [];
+    if (pending.length === 0) return true;
+    const { transmittedAssignments, ruteoOverrides, savedHistoryList } = get();
+    const stillPending = [];
+    let syncedCount = 0;
+
+    for (const fecha of pending) {
+      const rows = transmittedAssignments?.[fecha];
+      if (!rows || rows.length === 0) continue;
+      const ok = await persistAssignmentsToDb(fecha, rows);
+      if (ok) {
+        syncedCount += 1;
+      } else {
+        stillPending.push(fecha);
+      }
+    }
+
+    if (syncedCount > 0) {
+      if (ruteoOverrides) await persistRuteoOverridesToDb(ruteoOverrides);
+      if (savedHistoryList) await persistHistoryToDb(savedHistoryList);
+      toast.success(`Conexión restablecida: ${syncedCount} fecha(s) pendiente(s) sincronizada(s) con el servidor.`);
+    }
+    persistPendingSyncDates(stillPending);
+    set({ pendingSyncDates: stillPending });
+    return stillPending.length === 0;
   },
 
   // REGISTRAR AUDITORÍA DE CAMBIOS (Requisito 2)
@@ -3226,3 +3342,11 @@ export const usePlanningStore = create((set, get) => ({
     });
   }
 }));
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    try {
+      usePlanningStore.getState().retryPendingSync();
+    } catch (e) {}
+  });
+}

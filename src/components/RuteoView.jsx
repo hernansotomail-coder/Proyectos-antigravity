@@ -18,6 +18,7 @@ import { copyMatrixAsImage, downloadMatrixAsImage } from '../lib/matrixImageExpo
 import { getOperacionName, ALL_OPERACIONES, getAllOperationsForRoute, canonicalizeOperation, isOperationMatching, splitOperationNames, isFiveDigitRoute } from '../data/operacionesMaster';
 import { getBriefingOperation } from './Briefing';
 import DriveTimeMachineButton from './DriveTimeMachineButton';
+import ImportJsonBackupButton from './ImportJsonBackupButton';
 
 // ==========================================
 // 1. MAPA DE DISTANCIAS Y CÁLCULO DE COMUNA
@@ -1871,6 +1872,13 @@ export default function RuteoView() {
             currentMenu="Ruteo"
             activeDate={activeDate}
             onSelectDate={(loadedFecha) => setSelectedRuteoDate(loadedFecha)}
+          />
+
+          {/* Botón Importar JSON de respaldo desde Disponibilización */}
+          <ImportJsonBackupButton
+            onImported={({ targetDate }) => {
+              if (targetDate) setSelectedRuteoDate(targetDate);
+            }}
           />
         </div>
       </div>

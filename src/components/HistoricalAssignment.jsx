@@ -13,6 +13,7 @@ import { findFarthestComunaForRoute } from './RuteoView';
 import { getBriefingOperation } from './Briefing';
 import { getDisponibilizacionClienteName } from '../data/operacionesMaster';
 import DriveTimeMachineButton from './DriveTimeMachineButton';
+import ImportJsonBackupButton from './ImportJsonBackupButton';
 
 const getDisponibilizacionCliente = (row) => {
   return getDisponibilizacionClienteName(row, getBriefingOperation(row));
@@ -599,6 +600,11 @@ export default function HistoricalAssignment() {
             currentMenu="Histórico Disponibilización"
             activeDate={selectedDate}
             onSelectDate={(loadedFecha) => setSelectedDate(loadedFecha)}
+          />
+          <ImportJsonBackupButton
+            onImported={({ targetDate }) => {
+              if (targetDate) setSelectedDate(targetDate);
+            }}
           />
           <Button 
             onClick={handleExportDetailed}
