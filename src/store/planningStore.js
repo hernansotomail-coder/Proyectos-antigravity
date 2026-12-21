@@ -2263,16 +2263,9 @@ export const usePlanningStore = create((set, get) => ({
         selectedRuteoDate: targetDate
       });
 
-      // Intentar subir a Supabase en segundo plano (sin bloquear si el servidor está caído)
-      Promise.all([
-        ...importDates.map(d => persistAssignmentsToDb(d, mergedTransmitted[d], true)),
-        data.ruteoOverrides ? persistRuteoOverridesToDb(mergedOverrides) : Promise.resolve(true),
-        latestSynced.savedHistoryList ? persistHistoryToDb(latestSynced.savedHistoryList) : Promise.resolve(true)
-      ])
-        .then(() => console.log('[Import] Asignaciones subidas a Supabase'))
-        .catch(() => {});
-
-      toast.success(`¡Respaldo JSON importado correctamente! Fecha(s): ${importDates.join(', ')}`);
+      // Nota de seguridad: la importación JSON carga solo localmente para contingencia/consulta
+      // y no sobrescribe Supabase automáticamente; si se desea subir a la nube, usar "Guardar" o "Sincronizar Nube".
+      toast.success(`¡Respaldo JSON importado localmente! Fecha(s): ${importDates.join(', ')}`);
       return { ok: true, targetDate, importDates };
     } catch (err) {
       console.error('Error importando JSON:', err);
